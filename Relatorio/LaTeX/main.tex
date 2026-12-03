@@ -1,0 +1,395 @@
+\documentclass[a4paper,12pt]{article}
+\usepackage[brazilian]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2cm,top=2.35cm,bottom=2.2cm,headheight=16pt]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs,tabularx,array,ragged2e,tikz,xcolor,microtype,fancyhdr,caption,hyperref,textcomp,float}
+\usetikzlibrary{arrows.meta,positioning}
+
+\definecolor{pescblue}{HTML}{252548}
+\definecolor{pescmid}{HTML}{3B6998}
+\definecolor{pescorange}{HTML}{F47A38}
+\definecolor{pescteal}{HTML}{2A9D8F}
+\definecolor{softblue}{HTML}{EAF1F8}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=pescblue,
+  urlcolor=pescblue,
+  citecolor=pescblue,
+  pdfauthor={Paulo Cesar Vaz; Jeson Wen Chen; João Batista Alves Brasil Junior},
+  pdftitle={Otimização e Análise Arquitetural do DGEMM},
+  pdfsubject={EEL580 - Arquitetura de Computadores; Turma de 2026.2}
+}
+
+\setlength{\parindent}{1.1em}
+\setlength{\parskip}{5pt}
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+\emergencystretch=2em
+\captionsetup{font=small,labelfont=bf}
+
+\newcolumntype{Y}{>{\RaggedRight\arraybackslash}X}
+\newcolumntype{L}[1]{>{\RaggedRight\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\Centering\arraybackslash}p{#1}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small EEL580 - Arquitetura de Computadores}
+\rhead{\small DGEMM}
+\cfoot{\thepage}
+
+\begin{document}
+
+% ==================== CAPA ====================
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{center}
+{\Large Universidade Federal do Rio de Janeiro}\par
+\vspace{0.35cm}
+\includegraphics[height=3.6cm,keepaspectratio]{poli-logo.pdf}\par
+\vspace{0.35cm}
+{\large Escola Politécnica}\par
+\vspace{0.7cm}
+{\color{pescblue}\rule{0.82\textwidth}{1.2pt}}\par
+\vspace{0.35cm}
+{\Huge\bfseries Multiplicação de Matrizes}\par
+\vspace{0.25cm}
+{\Large DGEMM: Otimizações Progressivas, Análise Arquitetural e Estatística}\par
+\vspace{0.35cm}
+{\color{pescorange}\rule{0.82\textwidth}{1.2pt}}\par
+\vspace{0.65cm}
+EEL580 - Arquitetura de Computadores\par
+Professor: Diego Leonel Cadete Dutra\par
+\vspace{0.75cm}
+{\large\bfseries Integrantes}\par
+\vspace{0.15cm}
+Paulo Cesar Vaz\par
+Jeson Wen Chen\par
+João Batista Alves Brasil Junior\par
+\vspace{0.4cm}
+{\large Turma de 2026.2}\par
+\vfill
+Rio de Janeiro, 15 de novembro de 2026
+\end{center}
+\end{titlepage}
+\setcounter{page}{2}
+
+% ==================== RESUMO ====================
+\section*{\color{pescblue}Resumo}
+As operações com matrizes densas constituem o núcleo computacional de grande parte das aplicações científicas e de aprendizado de máquina. Este relatório apresenta uma investigação arquitetural e estatística do algoritmo DGEMM (\emph{Double-precision General Matrix Multiply}) seguindo a progressão das seções \emph{Going Faster} de Patterson e Hennessy~\cite{patterson2020}: Python base (Capítulo 1), C escalar (Capítulo 2), vetorização SIMD com AVX2 (Capítulo 3), desenrolamento de laço com FMA (Capítulo 4), blocagem de cache (Capítulo 5) e paralelização \emph{multithread} com OpenMP (Capítulo 6). Para ir além da avaliação do livro-texto, o estudo incorpora comparações com bibliotecas de alto desempenho em CPU e GPU (Intel oneMKL, PyTorch CPU e PyTorch GPU em FP64) e aprofunda a análise estatística com intervalos de confiança de 95\%, coeficiente de variação e comportamento térmico ao longo de 30 rodadas consecutivas de 60 segundos para matrizes $512 \times 512$. Os resultados demonstram uma progressão de $1{,}49$~GFLOPS na base em C para $84{,}44$~GFLOPS na versão manual paralelizada (fator $56{,}80\times$), alcançando $256{,}26$~GFLOPS no Intel MKL ($172{,}37\times$), $286{,}90$~GFLOPS no PyTorch CPU ($192{,}98\times$) e $392{,}52$~GFLOPS no PyTorch GPU ($264{,}02\times$), evidenciando como o alinhamento entre código e microarquitetura determina a fração do pico teórico efetivamente explorada.
+
+% ==================== SEÇÃO 1 ====================
+\section*{\color{pescblue}1. O Problema DGEMM e Relevância Arquitetural}
+A rotina DGEMM, definida na especificação BLAS nível~3 (\emph{Basic Linear Algebra Subprograms}), computa o produto matricial generalizado em precisão dupla IEEE~754 (\texttt{double}, 64~bits):
+\[
+C \leftarrow \alpha A B + \beta C,
+\]
+em que $A$, $B$ e $C$ são matrizes reais. Para matrizes quadradas de ordem $N$, cada elemento $C_{ij}$ requer um produto interno de comprimento $N$, totalizando $N^2$ elementos de saída e $2N^3$ operações de ponto flutuante ($N^3$ multiplicações e $N^3$ adições). Para $N = 512$, uma única multiplicação completa corresponde a $2 \times 512^3 = 268{,}435{,}456$ FLOPs ($\approx 0{,}2684$~GFLOPs).
+
+Do ponto de vista arquitetural, o DGEMM é um estudo de caso exemplar por apresentar alta \emph{intensidade aritmética} teórica: o volume de cálculo cresce com $\mathcal{O}(N^3)$, enquanto o volume de dados cresce com $\mathcal{O}(N^2)$. Para $N=512$, as três matrizes em precisão dupla ocupam $3 \times 512^2 \times 8\text{ bytes} = 6\text{ MB}$. Apesar de o algoritmo ser teoricamente limitado por computação (\emph{compute-bound}), implementações ingênuas frequentemente operam limitadas pela largura de banda e latência de memória (\emph{memory-bound}), pois acessos não contíguos causam falhas sucessivas de cache (\emph{cache misses}) e desperdício de linhas de cache e entradas da TLB.
+
+\subsection*{1.1 Layout de Memória e Semântica das Implementações}
+Os Capítulos~2 a~6 implementam a operação de acumulação $C \mathrel{+}= A B$ ($\alpha = 1, \beta = 1$) usando armazenamento por colunas (\emph{column-major}), com mapeamento linear $M[i,j] \mapsto M[i + j \cdot N]$. Essa escolha segue diretamente o livro-texto~\cite{patterson2020}, permitindo que acessos consecutivos ao longo do índice $i$ (colunas de $A$ e $C$) sejam contíguos em memória e diretamente vetorizáveis com registradores SIMD.
+
+Na integração com bibliotecas externas, a versão Intel MKL invoca \texttt{cblas\_dgemm} com layout por linhas (\emph{row-major}, índice $i \cdot N + j$), $\alpha = 1$ e $\beta = 0$ (sobrescrevendo $C$). As versões PyTorch operam sobre tensores bidimensionais \texttt{float64} via \texttt{torch.matmul}, retornando um novo tensor produto. O Capítulo~1, em Python puro, utiliza listas aninhadas e valores inteiros no laço de medição; por diferir em tipo numérico e representação de memória, seus resultados são tratados como referência nominal de linguagem interpretada, adotando-se o Capítulo~2 (C escalar em \texttt{double}) como linha de base rigorosa para todas as razões de desempenho em precisão dupla.
+
+\clearpage
+
+% ==================== SEÇÃO 2 ====================
+\section*{\color{pescblue}2. Metodologia, Plataforma e Validação Numérica}
+
+\subsection*{2.1 Plataforma de Hardware e Software}
+A análise arquitetural considera o ambiente de execução composto por:
+\begin{itemize}
+  \item \textbf{Processador (CPU):} Intel Core i9-9900 (arquitetura Coffee Lake, 8 núcleos físicos / 16 threads, TDP de 65~W), com suporte a instruções vetoriais AVX2 e FMA (256~bits, 4 \texttt{double} por registrador YMM) e hierarquia de cache de 32~KB de cache de dados L1d por núcleo, 256~KB de L2 por núcleo e 16~MB de L3 compartilhada.
+  \item \textbf{Acelerador (GPU):} NVIDIA GeForce RTX 4070 (arquitetura Ada Lovelace)~\cite{nvidia2023ada}, cuja taxa de emissão em precisão dupla (FP64) segue a razão arquitetural de 1:64 em relação à precisão simples (FP32), resultando em um pico teórico de aproximadamente 455~GFLOPS em FP64.
+  \item \textbf{Ferramentas:} sistema operacional Windows, compilador GCC/MinGW-w64 com flags \texttt{-O3 -Wall} (acrescentando \texttt{-mavx2 -mfma} nos Capítulos~3--6 e \texttt{-fopenmp} no Capítulo~6), Python~3.13, Intel oneMKL e PyTorch com suporte a CUDA.
+\end{itemize}
+
+\subsection*{2.2 Protocolo Experimental e Métricas Estatísticas}
+Cada uma das 9 implementações foi executada em 30 rodadas independentes com matrizes quadradas de ordem $N = 512$ e janela-alvo de 60 segundos por rodada, totalizando 270 amostras registradas em \texttt{performance\_results.csv}. Em cada rodada, conta-se o número total de multiplicações completas ($m$) e o tempo efetivo acumulado ($t$). A partir desses valores, calculam-se para cada amostra $k \in \{1,\dots,30\}$:
+\[
+\text{Taxa}_k = \frac{m_k}{t_k}\;[\text{produtos/s}], \qquad
+\text{GFLOPS}_k = \frac{2 N^3 m_k}{t_k \cdot 10^9}.
+\]
+
+Para assegurar consistência estatística e eliminar distorções de arredondamento, todas as métricas agregadas deste relatório foram recalculadas diretamente das 270 amostras brutas: média aritmética ($\bar{x}$), mediana, desvio padrão amostral ($s$), coeficiente de variação ($\text{CV} = 100 \cdot s / \bar{x}$) e intervalo de confiança de 95\% baseado no erro padrão da média:
+\[
+\text{IC}_{95\%} = \bar{x} \pm 1{,}96 \cdot \frac{s}{\sqrt{n}}, \qquad n = 30.
+\]
+Como observação metodológica, os códigos utilizam os temporizadores nativos de cada ambiente: \texttt{clock()} nos Capítulos~2--5, \texttt{omp\_get\_wtime()} no Capítulo~6, \texttt{time.time()} em Python/PyTorch e \texttt{dsecnd()} em MKL. Na versão GPU, chamadas \texttt{torch.cuda.synchronize()} delimitam o kernel sobre tensores já residentes na memória de vídeo, isolando o custo computacional do produto matricial. Para a análise de estabilidade temporal, as amostras são indexadas pela ordem sequencial da iteração ($1$ a $30$), contornando a ausência de carimbos de data/hora (\texttt{N/A}) em parte dos registros brutos de \texttt{mkl} e \texttt{chapter1}.
+
+\subsection*{2.3 Validação de Corretude Numérica}
+Para garantir que as transformações de laço, vetorização, blocagem e paralelismo preservem a corretude aritmética do DGEMM, o repositório integra módulos independentes de verificação (\texttt{validate\_numeric.h} para C/MKL e \texttt{validate\_numeric.py} para Python/PyTorch). A rotina preenche entradas determinísticas idênticas por coordenada (contendo valores positivos, negativos e nulos):
+\[
+A[i,j] = \frac{((3i + 5j) \bmod 17) - 8}{8}, \qquad
+B[i,j] = \frac{((7i + 2j) \bmod 19) - 9}{8},
+\]
+e compara cada elemento calculado contra um produto de referência acumulado em maior precisão (\texttt{long double} em C e \texttt{math.fsum} em Python), rejeitando \texttt{NaN}/infinito e exigindo tolerância combinada absoluta e relativa de $10^{-10}$:
+\[
+\left|C_{\text{obtido}}[i,j] - C_{\text{ref}}[i,j]\right| \le 10^{-10} + 10^{-10}\left|C_{\text{ref}}[i,j]\right|.
+\]
+Nas versões C dos Capítulos~2--6, duas invocações consecutivas sem zerar $C$ validam explicitamente tanto $A B$ quanto a semântica de acumulação $2(A B)$ para $N = 32$ e $N = 512$, antes da reinicialização das matrizes de desempenho.
+
+\subsection*{2.4 Organização Modular do Repositório}
+Todo o projeto foi estruturado para o novo repositório da disciplina com o objetivo de agregar e organizar o trabalho em submódulos independentes e rastreáveis. Dentro do módulo \texttt{DGEMM}, cada etapa da progressão do livro e cada referência externa ocupa um submódulo dedicado (\texttt{Chapter1} a \texttt{Chapter6}, \texttt{MKL}, \texttt{PyTorch\_CPU} e \texttt{PyTorch\_GPU}), além do submódulo \texttt{Relatorio} contendo o código-fonte \LaTeX{} e os gráficos. Os componentes transversais --- automação de compilação (\texttt{Makefile}), orquestração da coleta (\texttt{run\_and\_collect.py}), cabeçalhos/scripts de validação numérica (\texttt{validate\_numeric.h} e \texttt{validate\_numeric.py}) e bases de dados consolidadas (\texttt{performance\_results.csv}) --- ficam centralizados na raiz do módulo, garantindo reprodutibilidade, isolamento entre implementações e facilidade de manutenção.
+
+\clearpage
+
+% ==================== SEÇÃO 3 ====================
+\section*{\color{pescblue}3. Otimizações Progressivas (``Going Faster'')}
+
+\subsection*{3.1 Base Python e Base C (Capítulos 1 e 2)}
+O Capítulo~1 implementa os três laços aninhados ($i, j, k$) em Python puro sobre listas de listas. A tipagem dinâmica, o despacho de \emph{bytecode}, o indirecionamento de ponteiros de objetos e a ausência de localidade espacial restringem a vazão a $0{,}072$ produtos/s ($0{,}0193$~GFLOPS nominais).
+
+O Capítulo~2 reescreve o algoritmo em C com vetores contíguos em precisão dupla e compilação otimizada (\texttt{-O3}), mantendo a estrutura de três laços com acumulador escalar \texttt{cij} mantido em registrador durante o laço interno em $k$. A eliminação do \emph{overhead} interpretado e a melhoria na localidade espacial elevam o desempenho para $5{,}538$ produtos/s ($1{,}4867$~GFLOPS, $\text{CV} = 0{,}90\%$). Apesar de ser cerca de $77\times$ mais rápido que o Python em taxa nominal, o código ainda executa operações escalares e sofre com acessos de passo $N$ em $A[i + k \cdot N]$ quando $k$ varia no laço mais interno.
+
+\subsection*{3.2 Vetorização SIMD com AVX2 (Capítulo 3)}
+O Capítulo~3 explora o paralelismo em nível de dados (DLP) usando intrínsecos AVX2 de 256~bits~\cite{intel_intrinsics}. A alocação passa a utilizar \texttt{\_aligned\_malloc(..., 32)} para garantir alinhamento em fronteiras de 32~bytes, viabilizando cargas e escritas alinhadas (\texttt{\_mm256\_load\_pd} e \texttt{\_mm256\_store\_pd}). O laço em $i$ avança de 4 em 4 elementos, carregando 4 valores contíguos de uma coluna de $C$ em um registrador YMM (\texttt{c0}), replicando o escalar $B[k + j \cdot N]$ nas 4 pistas via \texttt{\_mm256\_broadcast\_sd} e aplicando multiplicação e adição vetoriais separadas (\texttt{\_mm256\_mul\_pd} e \texttt{\_mm256\_add\_pd}).
+
+Nos dados coletados, o desempenho salta de $1{,}4867$ para \textbf{$6{,}1168$~GFLOPS} (ganho incremental de \textbf{$4{,}11\times$}). O ganho ligeiramente superior ao fator teórico de largura vetorial ($4\times$ para 4 \texttt{double} por registrador) decorre da redução do número de iterações de controle do laço externo, do menor número de instruções de endereçamento e do melhor aproveitamento das unidades de carga vetorial.
+
+\subsection*{3.3 Desenrolamento de Laço e FMA (Capítulo 4)}
+No Capítulo~3, a dependência verdadeira (\emph{read-after-write}) sobre o único acumulador \texttt{c0} limita o paralelismo em nível de instruções (ILP), pois cada iteração de $k$ precisa aguardar a latência da etapa anterior de soma. O Capítulo~4 aplica duas otimizações conjuntas:
+\begin{enumerate}
+  \item \textbf{Desenrolamento de laço (\texttt{UNROLL = 4}):} o laço em $i$ passa a avançar 16 elementos por iteração, mantendo quatro acumuladores vetoriais independentes (\texttt{c[0..3]}), o que amortiza o \emph{broadcast} de $B[k + j \cdot N]$ por 4 operações vetoriais e expõe paralelismo para as duas portas FMA do núcleo Coffee Lake.
+  \item \textbf{Fused Multiply-Add (\texttt{\_mm256\_fmadd\_pd}):} funde multiplicação e adição em uma única instrução com um único arredondamento, dobrando o throughput potencial de FLOPs por ciclo e reduzindo a latência do caminho crítico.
+\end{enumerate}
+
+O desempenho sobe de $6{,}1168$ para \textbf{$8{,}5353$~GFLOPS} (ganho de \textbf{$1{,}40\times$} sobre o Capítulo~3 e \textbf{$5{,}74\times$} sobre a base C). O ganho é inferior ao teto teórico de $2\times$ do FMA porque, para $N = 512$, o conjunto de trabalho das matrizes ($6$~MB) excede amplamente as caches L1d (32~KB) e L2 (256~KB), tornando o núcleo parcialmente limitado por falhas de cache ao percorrer toda a dimensão $k$.
+
+\subsection*{3.4 Blocagem de Cache / \emph{Tiling} (Capítulo 5)}
+Para romper o gargalo da hierarquia de memória, o Capítulo~5 particiona os três laços em submatrizes quadradas de dimensão \texttt{BLOCKSIZE = 32} (\texttt{si}, \texttt{sj}, \texttt{sk}), processando cada bloco via \texttt{do\_block} com desenrolamento e FMA preservados.
+
+A análise quantitativa da hierarquia de memória do Core i9-9900 explica diretamente o ganho observado: cada subbloco $32 \times 32$ em precisão dupla ocupa $32 \times 32 \times 8 = 8\text{ KB}$. Assim, os três blocos ativos simultaneamente ($A$, $B$ e $C$) totalizam \textbf{$24\text{ KB}$}, cabendo integralmente na \textbf{cache L1d de $32\text{ KB}$} por núcleo, com margem de $8\text{ KB}$ para variáveis locais e evitar conflitos excessivos de associatividade. Como resultado, cada elemento carregado em L1d é reutilizado 32 vezes antes de ser substituído.
+
+O impacto é imediato: o desempenho dobra mais de duas vezes, saltando de $8{,}5353$ para \textbf{$18{,}8197$~GFLOPS} (ganho incremental de \textbf{$2{,}20\times$} e \textbf{$12{,}66\times$} sobre a base C). Além da velocidade, a previsibilidade espacial reduz drasticamente o ruído de acesso à memória: o coeficiente de variação cai de $3{,}29\%$ (Cap.~4) para apenas \textbf{$0{,}34\%$} (DP de $0{,}064$~GFLOPS). Como limitação estrutural desta versão, $N$ deve ser múltiplo de 32.
+
+\subsection*{3.5 Paralelismo de Threads com OpenMP (Capítulo 6)}
+O Capítulo~6 adiciona paralelismo em nível de threads (TLP) inserindo \texttt{\#pragma omp parallel for} no laço mais externo de blocos (\texttt{sj})~\cite{openmp2018}. Como cada valor de \texttt{sj} atualiza faixas disjuntas de colunas da matriz $C$, não há condição de corrida nem necessidade de sincronização atômica dentro do núcleo computacional; a leitura de $A$ é compartilhada entre os núcleos.
+
+A execução paralela eleva a vazão média de $18{,}8197$ para \textbf{$84{,}4432$~GFLOPS} (ganho incremental de \textbf{$4{,}49\times$} sobre o Capítulo~5 e \textbf{$56{,}80\times$} sobre a base C). O escalonamento sublinear em relação aos 8 núcleos físicos ($4{,}49\times$ vs. $8\times$ ideal) reflete três fatores microarquiteturais bem documentados: (i) competição pela largura de banda da cache L3 compartilhada e da DRAM, (ii) \emph{overhead} de sincronização implícita ao final de cada chamada de \texttt{dgemm} (para $N=512$, cada produto leva apenas $\approx 3{,}2$~ms) e (iii) redução da frequência \emph{all-core} AVX2 sob limite térmico/TDP de 65~W do processador, fenômeno confirmado diretamente na análise temporal da Seção~5.
+
+\clearpage
+
+% ==================== SEÇÃO 4 ====================
+\section*{\color{pescblue}4. Comparação com Bibliotecas Especializadas (Além do Livro)}
+
+Para dimensionar o quanto a implementação manual do Capítulo~6 se aproxima do potencial real do hardware, o estudo inclui três referências de produção em CPU e GPU.
+
+\subsection*{4.1 Intel oneMKL e PyTorch CPU}
+O Intel MKL atinge \textbf{$256{,}26$~GFLOPS} ($172{,}37\times$ vs. C) e o PyTorch CPU alcança \textbf{$286{,}90$~GFLOPS} ($192{,}98\times$ vs. C) --- superando o Capítulo~6 em \textbf{$3{,}03\times$} e \textbf{$3{,}40\times$}, respectivamente. Essa diferença ilustra técnicas avançadas de engenharia de bibliotecas BLAS~\cite{goto2008,intel_mkl} que vão além da blocagem simples de um nível:
+\begin{itemize}
+  \item \textbf{Blocagem multinível (L1, L2 e L3):} particionamento hierárquico adaptado exatamente às capacidades e associatividades de cada nível de cache.
+  \item \textbf{Empacotamento (\emph{packing}) de painéis:} cópia prévia de submatrizes de $A$ e $B$ em \emph{buffers} contíguos alinhados, eliminando acessos com passo $N$, conflitos de conjunto de cache e \emph{TLB misses}.
+  \item \textbf{Microkernels em assembly e uso pleno de registradores:} utilização de quase todos os 16 registradores YMM (tipicamente blocos de registradores $4 \times 12$ ou $8 \times 6$), combinada com \emph{software prefetching} explícito e escalonamento otimizado de threads.
+\end{itemize}
+
+\subsection*{4.2 PyTorch GPU (CUDA em Precisão Dupla)}
+A execução em GPU com PyTorch/CUDA~\cite{pytorch2019} registra a maior vazão absoluta do estudo: \textbf{$392{,}52$~GFLOPS} ($264{,}02\times$ vs. C), com a menor variabilidade relativa de todo o conjunto ($\text{CV} = 0{,}33\%$, DP de $1{,}29$~GFLOPS).
+
+À primeira vista, $392{,}5$~GFLOPS pode parecer modesto frente aos $\sim 29$~TFLOPS em precisão simples (FP32) de uma NVIDIA GeForce RTX~4070. Contudo, sob a ótica arquitetural, GPUs de consumo baseadas na arquitetura Ada Lovelace implementam uma razão de \textbf{1:64 entre unidades FP64 e FP32}~\cite{nvidia2023ada}, o que estabelece um pico teórico de aproximadamente \textbf{$455$~GFLOPS em FP64}. Portanto, o resultado observado corresponde a \textbf{$\approx 86\%$ de eficiência em relação ao pico teórico em precisão dupla} da GPU, demonstrando excelente aproveitamento do paralelismo massivo e da hierarquia de memória compartilhada (\emph{shared memory}) dos núcleos cuBLAS acionados pelo PyTorch.
+
+\clearpage
+
+% ==================== SEÇÃO 5 ====================
+\section*{\color{pescblue}5. Análise Estatística, Estabilidade Temporal e Gráficos}
+
+A Tabela~\ref{tab:resultados} consolida os resultados recalculados para todas as 270 amostras ($N = 512$, 30 rodadas por versão).
+
+\begin{table}[H]
+\centering
+\caption{Desempenho consolidado do DGEMM ($N = 512$, 30 amostras por versão, recalculado de \texttt{performance\_results.csv}).}
+\label{tab:resultados}
+{\footnotesize\renewcommand{\arraystretch}{1.22}
+\begin{tabularx}{\textwidth}{@{}L{2.55cm}C{1.3cm}C{2.55cm}C{1.55cm}C{1.35cm}C{1.15cm}C{1.2cm}Y@{}}
+\toprule
+\textbf{Versão} & \textbf{Prod./s} & \textbf{GFLOPS (Média $\pm$ DP)} & \textbf{IC 95\%} & \textbf{Mediana} & \textbf{CV} & \textbf{Etapa} & \textbf{vs. C} \\
+\midrule
+\texttt{chapter1}* & 0,072 & $0{,}0193 \pm 0{,}0005$ & $\pm 0{,}0002$ & 0,0194 & 2,59\% & --- & Ref. int \\
+\texttt{chapter2} (C) & 5,538 & $1{,}4867 \pm 0{,}0134$ & $\pm 0{,}0048$ & 1,4841 & 0,90\% & --- & $1{,}00\times$ \\
+\texttt{chapter3} & 22,787 & $6{,}1168 \pm 0{,}0475$ & $\pm 0{,}0170$ & 6,1183 & 0,78\% & $4{,}11\times$ & $4{,}11\times$ \\
+\texttt{chapter4} & 31,797 & $8{,}5353 \pm 0{,}2812$ & $\pm 0{,}1006$ & 8,5341 & 3,29\% & $1{,}40\times$ & $5{,}74\times$ \\
+\texttt{chapter5} & 70,109 & $18{,}8197 \pm 0{,}0640$ & $\pm 0{,}0229$ & 18,8231 & 0,34\% & $2{,}20\times$ & $12{,}66\times$ \\
+\texttt{chapter6} & 314,576 & $84{,}4432 \pm 2{,}9162$ & $\pm 1{,}0436$ & 83,8458 & 3,45\% & $4{,}49\times$ & $56{,}80\times$ \\
+\texttt{mkl} & 954,632 & $256{,}2570 \pm 26{,}9525$ & $\pm 9{,}6448$ & 245,9249 & 10,52\% & $3{,}03\times$ & $172{,}37\times$ \\
+\texttt{pytorch\_cpu} & 1068,803 & $286{,}9047 \pm 7{,}3340$ & $\pm 2{,}6244$ & 286,2059 & 2,56\% & $1{,}12\times$ & $192{,}98\times$ \\
+\texttt{pytorch\_gpu} & 1462,261 & $392{,}5226 \pm 1{,}2923$ & $\pm 0{,}4624$ & 392,9202 & 0,33\% & $1{,}37\times$ & $264{,}02\times$ \\
+\bottomrule
+\end{tabularx}}
+\vspace{2pt}
+\begin{flushleft}
+\scriptsize *\texttt{chapter1} opera com inteiros em listas Python; seu valor em GFLOPS segue a convenção nominal de contagem de operações e não é usado como divisor de precisão dupla.
+\end{flushleft}
+\end{table}
+
+\subsection*{5.1 Contribuição Incremental de Cada Otimização}
+A Figura~\ref{fig:incremental} destaca o fator de ganho isolado de cada etapa consecutiva. Entre as técnicas manuais do livro-texto, os maiores saltos ocorrem na introdução de \textbf{paralelismo de threads com OpenMP} ($4{,}49\times$), na \textbf{vetorização AVX2} ($4{,}11\times$) e na \textbf{blocagem para a cache L1d} ($2{,}20\times$), confirmando que explorar simultaneamente DLP, localidade temporal e TLP é indispensável em arquiteturas modernas. A Figura~\ref{fig:speedup_log} mostra a progressão global acumulada em escala logarítmica com intervalos de confiança de 95\%.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=1.0]
+  % Grid & Axes
+  \draw[gray!35, dashed] (0,0.8) -- (14.2,0.8);
+  \draw[gray!35, dashed] (0,1.6) -- (14.2,1.6);
+  \draw[gray!35, dashed] (0,2.4) -- (14.2,2.4);
+  \draw[gray!35, dashed] (0,3.2) -- (14.2,3.2);
+  \draw[gray!35, dashed] (0,4.0) -- (14.2,4.0);
+  \draw[pescblue, thick, ->] (0,0) -- (0,4.55) node[above, font=\scriptsize\bfseries] {Ganho ($\times$)};
+  \draw[pescblue, thick] (0,0) -- (14.4,0);
+  \foreach \y/\lbl in {0.8/1, 1.6/2, 2.4/3, 3.2/4, 4.0/5} {
+    \draw[pescblue] (-0.1,\y) -- (0,\y) node[left=3pt, font=\scriptsize] {\lbl$\times$};
+  }
+  % Bars (scale: 1x = 0.8cm)
+  \def\bw{1.15}
+  % 1: Cap 2->3: 4.11x -> 3.29
+  \fill[pescmid] (0.5,0) rectangle (0.5+\bw,3.29);
+  \node[above, font=\scriptsize\bfseries, text=pescblue] at (0.5+\bw/2,3.29) {4,11$\times$};
+  \node[below, align=center, font=\scriptsize] at (0.5+\bw/2,-0.08) {Cap. 2$\to$3\\AVX2};
+  % 2: Cap 3->4: 1.40x -> 1.12
+  \fill[pescmid] (2.45,0) rectangle (2.45+\bw,1.12);
+  \node[above, font=\scriptsize\bfseries, text=pescblue] at (2.45+\bw/2,1.12) {1,40$\times$};
+  \node[below, align=center, font=\scriptsize] at (2.45+\bw/2,-0.08) {Cap. 3$\to$4\\Unroll+FMA};
+  % 3: Cap 4->5: 2.20x -> 1.76
+  \fill[pescmid] (4.40,0) rectangle (4.40+\bw,1.76);
+  \node[above, font=\scriptsize\bfseries, text=pescblue] at (4.40+\bw/2,1.76) {2,20$\times$};
+  \node[below, align=center, font=\scriptsize] at (4.40+\bw/2,-0.08) {Cap. 4$\to$5\\Blocking 32};
+  % 4: Cap 5->6: 4.49x -> 3.59
+  \fill[pescblue] (6.35,0) rectangle (6.35+\bw,3.59);
+  \node[above, font=\scriptsize\bfseries, text=pescblue] at (6.35+\bw/2,3.59) {4,49$\times$};
+  \node[below, align=center, font=\scriptsize] at (6.35+\bw/2,-0.08) {Cap. 5$\to$6\\OpenMP};
+  % 5: Cap 6->MKL: 3.03x -> 2.42
+  \fill[pescorange] (8.30,0) rectangle (8.30+\bw,2.42);
+  \node[above, font=\scriptsize\bfseries, text=pescblue] at (8.30+\bw/2,2.42) {3,03$\times$};
+  \node[below, align=center, font=\scriptsize] at (8.30+\bw/2,-0.08) {Cap. 6$\to$MKL\\BLAS CPU};
+  % 6: MKL->PyTorch CPU: 1.12x -> 0.90
+  \fill[pescorange] (10.25,0) rectangle (10.25+\bw,0.90);
+  \node[above, font=\scriptsize\bfseries, text=pescblue] at (10.25+\bw/2,0.90) {1,12$\times$};
+  \node[below, align=center, font=\scriptsize] at (10.25+\bw/2,-0.08) {MKL$\to$PT\\CPU};
+  % 7: PyTorch CPU->GPU: 1.37x -> 1.10
+  \fill[pescteal] (12.20,0) rectangle (12.20+\bw,1.10);
+  \node[above, font=\scriptsize\bfseries, text=pescblue] at (12.20+\bw/2,1.10) {1,37$\times$};
+  \node[below, align=center, font=\scriptsize] at (12.20+\bw/2,-0.08) {PT CPU$\to$\\GPU FP64};
+\end{tikzpicture}
+\caption{Fator de ganho incremental entre etapas consecutivas de otimização do DGEMM ($N = 512$).}
+\label{fig:incremental}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{figs/speedup_evolution.png}
+\caption{Evolução global do speedup em escala logarítmica com intervalo de confiança de 95\% (referência nominal sobre a base interpretada em Python; os fatores rigorosos em FP64 relativos à base C constam na Tabela~\ref{tab:resultados}).}
+\label{fig:speedup_log}
+\end{figure}
+
+\subsection*{5.2 Dinâmica Térmica (\emph{Turbo Boost}) e Variabilidade}
+A inspeção sequencial das 30 rodadas consecutivas de 60 segundos revela fenômenos térmicos e de escalonamento que médias simples ocultariam (Figura~\ref{fig:estabilidade}):
+\begin{itemize}
+  \item \textbf{Decaimento pós-\emph{Turbo Boost} (Cap.~6 e PyTorch CPU):} no Capítulo~6, a primeira iteração atinge $99{,}08$~GFLOPS, cai para $87{,}65$~GFLOPS na segunda e estabiliza em torno de $83{,}8$~GFLOPS da terceira à trigésima iteração. Comportamento análogo aparece no PyTorch CPU ($319{,}96 \to 296{,}31 \to \sim 285$~GFLOPS). Isso caracteriza a transição da janela inicial de potência máxima (\emph{PL2 / Turbo Boost}) para o regime sustentado limitado pelo TDP de 65~W sob carga AVX2+FMA em todos os núcleos.
+  \item \textbf{Oscilação acentuada no Intel MKL ($\text{CV} = 10{,}52\%$):} os valores variam entre $222{,}05$ e $315{,}89$~GFLOPS, com mediana ($245{,}92$) abaixo da média ($256{,}26$), indicando alternância entre patamares de frequência e interferência do escalonador de threads do sistema operacional.
+  \item \textbf{Alta estabilidade em L1d e GPU:} tanto o Capítulo~5 ($\text{CV} = 0{,}34\%$, execução \emph{single-thread} com \emph{working set} contido em L1d) quanto o PyTorch GPU ($\text{CV} = 0{,}33\%$) mantêm vazão praticamente constante durante todos os 30 minutos de ensaio.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+% Painel Esquerdo: Cap 6 (y: 78..102 -> 0..3.6)
+\begin{tikzpicture}[scale=1.0]
+  \begin{scope}[xshift=0cm]
+    \node[above, font=\footnotesize\bfseries, text=pescblue] at (2.8,3.85) {Estabilização Térmica -- Cap. 6 (OpenMP)};
+    \foreach \y/\lbl in {0.3/80, 1.05/85, 1.8/90, 2.55/95, 3.3/100} {
+      \draw[gray!30, dashed] (0,\y) -- (5.65,\y);
+      \draw[pescblue] (-0.08,\y) -- (0,\y) node[left=2pt, font=\tiny] {\lbl};
+    }
+    \draw[pescblue, thick, ->] (0,0) -- (0,3.75) node[left=2pt, font=\tiny\bfseries] {GFLOPS};
+    \draw[pescblue, thick, ->] (0,0) -- (5.75,0) node[below=8pt, midway, font=\scriptsize] {Iteração (1 a 30)};
+    \foreach \it/\x in {1/0.00, 10/1.71, 20/3.61, 30/5.51} {
+      \draw[pescblue] (\x,0) -- (\x,-0.08) node[below=1pt, font=\tiny] {\it};
+    }
+    \draw[pescblue, thick]
+      (0.00,3.16) -- (0.19,1.45) -- (0.38,1.09) -- (0.57,1.06) -- (0.76,0.90) -- (0.95,0.95) --
+      (1.14,0.88) -- (1.33,0.75) -- (1.52,0.72) -- (1.71,0.84) -- (1.90,0.82) -- (2.09,0.97) --
+      (2.28,0.88) -- (2.47,0.88) -- (2.66,0.89) -- (2.85,0.71) -- (3.04,0.85) -- (3.23,0.87) --
+      (3.42,0.85) -- (3.61,0.78) -- (3.80,0.76) -- (3.99,0.81) -- (4.18,0.82) -- (4.37,0.88) --
+      (4.56,0.90) -- (4.75,0.99) -- (4.94,0.76) -- (5.13,0.98) -- (5.32,0.85) -- (5.51,0.95);
+    \fill[pescorange] (0.00,3.16) circle (1.8pt);
+    \draw[pescorange, thick, <-] (0.12,3.12) -- (1.35,2.95) node[right, align=left, font=\tiny\bfseries, text=pescorange] {Turbo inicial\\(99,08 GFLOPS)};
+    \draw[pescmid, dashed, thin] (0,0.97) -- (5.55,0.97);
+    \node[above left, font=\tiny, text=pescmid] at (5.55,0.99) {Média: 84,44};
+  \end{scope}
+
+  % Painel Direito: Bibliotecas (y: 200..410 -> 0..3.6)
+  \begin{scope}[xshift=7.4cm]
+    \node[above, font=\footnotesize\bfseries, text=pescblue] at (2.8,3.85) {Variabilidade -- Bibliotecas (30 rodadas)};
+    \foreach \y/\lbl in {0.0/200, 0.86/250, 1.71/300, 2.57/350, 3.43/400} {
+      \draw[gray!30, dashed] (0,\y) -- (5.65,\y);
+      \draw[pescblue] (-0.08,\y) -- (0,\y) node[left=2pt, font=\tiny] {\lbl};
+    }
+    \draw[pescblue, thick, ->] (0,0) -- (0,3.75) node[left=2pt, font=\tiny\bfseries] {GFLOPS};
+    \draw[pescblue, thick, ->] (0,0) -- (5.75,0) node[below=8pt, midway, font=\scriptsize] {Iteração (1 a 30)};
+    \foreach \it/\x in {1/0.00, 10/1.71, 20/3.61, 30/5.51} {
+      \draw[pescblue] (\x,0) -- (\x,-0.08) node[below=1pt, font=\tiny] {\it};
+    }
+    % PyTorch GPU
+    \draw[pescteal, thick]
+      (0.00,3.23) -- (0.19,3.27) -- (0.38,3.25) -- (0.57,3.26) -- (0.76,3.29) -- (0.95,3.31) --
+      (1.14,3.31) -- (1.33,3.29) -- (1.52,3.27) -- (1.71,3.32) -- (1.90,3.30) -- (2.09,3.32) --
+      (2.28,3.31) -- (2.47,3.32) -- (2.66,3.31) -- (2.85,3.31) -- (3.04,3.30) -- (3.23,3.31) --
+      (3.42,3.31) -- (3.61,3.30) -- (3.80,3.31) -- (3.99,3.32) -- (4.18,3.31) -- (4.37,3.30) --
+      (4.56,3.31) -- (4.75,3.32) -- (4.94,3.31) -- (5.13,3.31) -- (5.32,3.32) -- (5.51,3.31);
+    % PyTorch CPU
+    \draw[pescmid, thick]
+      (0.00,2.06) -- (0.19,1.65) -- (0.38,1.54) -- (0.57,1.53) -- (0.76,1.51) -- (0.95,1.48) --
+      (1.14,1.20) -- (1.33,1.49) -- (1.52,1.45) -- (1.71,1.45) -- (1.90,1.49) -- (2.09,1.44) --
+      (2.28,1.46) -- (2.47,1.45) -- (2.66,1.48) -- (2.85,1.45) -- (3.04,1.45) -- (3.23,1.45) --
+      (3.42,1.49) -- (3.61,1.47) -- (3.80,1.48) -- (3.99,1.49) -- (4.18,1.49) -- (4.37,1.48) --
+      (4.56,1.48) -- (4.75,1.47) -- (4.94,1.41) -- (5.13,1.42) -- (5.32,1.50) -- (5.51,1.46);
+    % MKL
+    \draw[pescorange, thick]
+      (0.00,1.01) -- (0.19,0.56) -- (0.38,0.40) -- (0.57,0.38) -- (0.76,0.77) -- (0.95,1.51) --
+      (1.14,0.51) -- (1.33,0.48) -- (1.52,0.39) -- (1.71,0.78) -- (1.90,0.79) -- (2.09,0.80) --
+      (2.28,1.46) -- (2.47,1.93) -- (2.66,0.96) -- (2.85,0.78) -- (3.04,0.78) -- (3.23,0.78) --
+      (3.42,0.78) -- (3.61,0.79) -- (3.80,0.82) -- (3.99,0.81) -- (4.18,1.57) -- (4.37,1.99) --
+      (4.56,0.94) -- (4.75,0.78) -- (4.94,0.78) -- (5.13,1.39) -- (5.32,1.22) -- (5.51,1.98);
+    % Legenda inline
+    \node[below right, font=\tiny\bfseries, text=pescteal] at (0.1,3.22) {PyTorch GPU (CV 0,33\%)};
+    \node[above right, font=\tiny\bfseries, text=pescmid] at (1.5,1.56) {PyTorch CPU (CV 2,56\%)};
+    \node[below right, font=\tiny\bfseries, text=pescorange] at (0.1,0.36) {Intel MKL (CV 10,52\%)};
+  \end{scope}
+\end{tikzpicture}
+\caption{Comportamento temporal das 30 rodadas consecutivas de 60 segundos: transição de \emph{Turbo Boost} no Capítulo~6 (esquerda) e contraste de estabilidade entre PyTorch GPU, PyTorch CPU e Intel MKL (direita).}
+\label{fig:estabilidade}
+\end{figure}
+
+% ==================== SEÇÃO 6 ====================
+\section*{\color{pescblue}6. Conclusão e Trabalhos Futuros}
+A investigação quantitativa do DGEMM confirma que, mantendo inalterada a complexidade assintótica $\mathcal{O}(N^3)$, a adaptação explícita do código à microarquitetura produz ganhos de duas ordens de grandeza. Partindo da implementação escalar em C ($1{,}49$~GFLOPS), a combinação progressiva de vetorização AVX2 ($4{,}11\times$), desenrolamento com FMA ($5{,}74\times$), blocagem ajustada à cache L1d ($12{,}66\times$) e paralelismo OpenMP ($56{,}80\times$, $84{,}44$~GFLOPS) evidencia o papel complementar de DLP, ILP, hierarquia de memória e TLP. A comparação com bibliotecas especializadas mostra que técnicas adicionais de \emph{packing} e blocagem multinível ainda oferecem um fator superior a $3\times$ em CPU ($256{,}26$--$286{,}90$~GFLOPS), enquanto a aceleração em GPU atinge $392{,}52$~GFLOPS ($\approx 86\%$ do pico FP64 da RTX~4070) com excelente estabilidade estatística.
+
+Como extensões naturais para investigações futuras, destacam-se a varredura de dimensões de matriz ($N \in \{64, 128, 256, 512, 1024, 2048\}$) para mapear transições entre L1, L2, L3 e memória principal, o ajuste paramétrico de \texttt{BLOCKSIZE}, \texttt{UNROLL} e \texttt{OMP\_NUM\_THREADS}, a uniformização dos temporizadores em parede para todas as linguagens e a inclusão de contadores de hardware (\emph{cache misses} e IPC) para construir o modelo \emph{Roofline} da plataforma.
+
+% ==================== REFERÊNCIAS ====================
+\begin{thebibliography}{9}
+\bibitem{patterson2020}
+PATTERSON, D. A.; HENNESSY, J. L. \emph{Computer Organization and Design: The Hardware/Software Interface}. 6. ed. Cambridge: Morgan Kaufmann, 2020.
+
+\bibitem{goto2008}
+GOTO, K.; VAN DE GEIJN, R. A. Anatomy of high-performance matrix multiplication. \emph{ACM Transactions on Mathematical Software (TOMS)}, v. 34, n. 3, p. 1--25, 2008.
+
+\bibitem{intel_intrinsics}
+INTEL CORPORATION. \emph{Intel Intrinsics Guide}. Disponível em: \url{https://www.intel.com/content/www/us/en/docs/intrinsics-guide/}. Acesso em: nov. 2026.
+
+\bibitem{intel_mkl}
+INTEL CORPORATION. \emph{Intel oneAPI Math Kernel Library (oneMKL) Developer Reference}. Disponível em: \url{https://www.intel.com/content/www/us/en/docs/onemkl/}. Acesso em: nov. 2026.
+
+\bibitem{openmp2018}
+OPENMP ARCHITECTURE REVIEW BOARD. \emph{OpenMP Application Programming Interface Specification, Version 5.0}. 2018.
+
+\bibitem{pytorch2019}
+PASZKE, A. et al. PyTorch: An Imperative Style, High-Performance Deep Learning Library. In: \emph{Advances in Neural Information Processing Systems (NeurIPS)}, v. 32, 2019.
+
+\bibitem{nvidia2023ada}
+NVIDIA CORPORATION. \emph{NVIDIA Ada GPU Architecture Whitepaper}. Santa Clara: NVIDIA, 2023.
+\end{thebibliography}
+
+\end{document}
