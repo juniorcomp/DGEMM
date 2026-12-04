@@ -3,7 +3,11 @@
 **Disciplina:** EEL580 — Arquitetura de Computadores (UFRJ / Escola Politécnica)  
 **Professor:** Diego Leonel Cadete Dutra  
 **Turma:** 2026.2  
-**Integrantes:** Jeson Wen Chen; João Batista Alves Brasil Junior; Paulo Cesar Vaz de Barros  
+**Integrantes:**
+- Jeson Wen Chen — DRE: 123051893
+- João Batista Alves Brasil Junior — DRE: 121091172
+- Paulo Cesar Vaz de Barros — DRE: 123105464
+
 **Repositório Principal:** https://github.com/juniorcomp/arqcomp_26_2  
 **Submódulo DGEMM:** https://github.com/juniorcomp/DGEMM
 
