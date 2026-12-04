@@ -71,14 +71,14 @@ Paulo Cesar Vaz de Barros --- DRE: 123105464\par
 \vspace{0.4cm}
 {\large Turma de 2026.2}\par
 \vfill
-Rio de Janeiro, 15 de novembro de 2026
+Rio de Janeiro, 3 de dezembro de 2026
 \end{center}
 \end{titlepage}
 \setcounter{page}{2}
 
 % ==================== RESUMO ====================
 \section*{\color{pescblue}Resumo}
-As operações com matrizes densas constituem o núcleo computacional de grande parte das aplicações científicas e de aprendizado de máquina. Este relatório apresenta uma investigação arquitetural e estatística do algoritmo DGEMM (\emph{Double-precision General Matrix Multiply}) seguindo a progressão das seções \emph{Going Faster} de Patterson e Hennessy~\cite{patterson2021}: Python base (Capítulo 1), C escalar (Capítulo 2), vetorização SIMD com AVX2 (Capítulo 3), desenrolamento de laço com FMA (Capítulo 4), blocagem de cache (Capítulo 5) e paralelização \emph{multithread} com OpenMP (Capítulo 6). Para ir além da avaliação do livro-texto, o estudo combina duas frentes complementares: (i) comparações com bibliotecas de alto desempenho em CPU e GPU (Intel oneMKL, PyTorch CPU e PyTorch GPU em FP64) com análise estatística de 30 rodadas consecutivas de 60 segundos para $N = 512$ (IC 95\%, coeficiente de variação e comportamento térmico), e (ii) uma campanha paramétrica dedicada em plataforma híbrida Intel Core i5-1334U (GCC~16.2.0) variando a dimensão da matriz ($N \in \{64, 128, 256, 512, 1024\}$), o fator de desenrolamento (\texttt{UNROLL} $\in \{1, 2, 4, 8\}$), o tamanho de bloco (\texttt{BLOCKSIZE} $\in \{16, 32, 64, 128\}$) e o número de threads OpenMP ($1$ a $12$), com validação numérica executada e aprovada em todas as variantes. Os resultados na plataforma principal demonstram progressão de $1{,}49$~GFLOPS na base em C para $84{,}44$~GFLOPS no Capítulo~6 ($56{,}80\times$), alcançando $256{,}26$~GFLOPS no Intel MKL ($172{,}37\times$), $286{,}90$~GFLOPS no PyTorch CPU ($192{,}98\times$) e $392{,}52$~GFLOPS no PyTorch GPU ($264{,}02\times$), enquanto o estudo paramétrico comprova empiricamente o penhasco de conflitos de cache em potências de dois, o ganho adicional de \texttt{UNROLL=8} (+24\%) e \texttt{BLOCKSIZE=64} em caches maiores e os limites de escalabilidade em arquiteturas híbridas P+E.
+As operações com matrizes densas constituem o núcleo computacional de grande parte das aplicações científicas e de aprendizado de máquina. Este relatório apresenta uma investigação arquitetural e estatística do algoritmo DGEMM (\emph{Double-precision General Matrix Multiply}) seguindo a progressão das seções \emph{Going Faster} de Patterson e Hennessy~\cite{patterson2021}: Python base (Capítulo 1), C escalar (Capítulo 2), vetorização SIMD com AVX2 (Capítulo 3), desenrolamento de laço com FMA (Capítulo 4), blocagem de cache (Capítulo 5) e paralelização \emph{multithread} com OpenMP (Capítulo 6). Para ir além da avaliação do livro-texto, o estudo combina duas frentes complementares: (i) comparações com bibliotecas de alto desempenho em CPU e GPU (Intel oneMKL, PyTorch CPU e PyTorch GPU em FP64) com análise estatística de 30 rodadas consecutivas de 60 segundos para $N = 512$ (IC 95\%, coeficiente de variação e comportamento térmico), e (ii) uma campanha paramétrica dedicada em plataforma híbrida Intel Core i5-1334U (GCC~16.2.0) variando a dimensão da matriz ($N \in \{64, 128, 256, 512, 1024\}$), o fator de desenrolamento (\texttt{UNROLL} $\in \{1, 2, 4, 8\}$), o tamanho de bloco (\texttt{BLOCKSIZE} $\in \{16, 32, 64, 128\}$) e o número de threads OpenMP ($1$ a $12$), com validação numérica executada e aprovada tanto na base Python (\texttt{Chapter1}) quanto em todas as 11 variantes C compiladas. Os resultados na plataforma principal demonstram progressão de $1{,}49$~GFLOPS na base em C para $84{,}44$~GFLOPS no Capítulo~6 ($56{,}80\times$), alcançando $256{,}26$~GFLOPS no Intel MKL ($172{,}37\times$), $286{,}90$~GFLOPS no PyTorch CPU ($192{,}98\times$) e $392{,}52$~GFLOPS no PyTorch GPU ($264{,}02\times$), enquanto o estudo paramétrico comprova empiricamente o penhasco de conflitos de cache em potências de dois, o ganho adicional de \texttt{UNROLL=8} (+24\%) e \texttt{BLOCKSIZE=64} em caches maiores e os limites de escalabilidade em arquiteturas híbridas P+E.
 
 % ==================== SEÇÃO 1 ====================
 \section*{\color{pescblue}1. O Problema DGEMM e Relevância Arquitetural}
@@ -116,9 +116,9 @@ Cada uma das 9 implementações foi executada em 30 rodadas independentes com ma
 \text{GFLOPS}_k = \frac{2 N^3 m_k}{t_k \cdot 10^9}.
 \]
 
-Para assegurar consistência estatística e eliminar distorções de arredondamento, todas as métricas agregadas deste relatório foram recalculadas diretamente das 270 amostras brutas: média aritmética ($\bar{x}$), mediana, desvio padrão amostral ($s$), coeficiente de variação ($\text{CV} = 100 \cdot s / \bar{x}$) e intervalo de confiança de 95\% baseado no erro padrão da média:
+Para assegurar consistência estatística e eliminar distorções de arredondamento, todas as métricas agregadas deste relatório foram recalculadas diretamente das 270 amostras brutas: média aritmética ($\bar{x}$), mediana, desvio padrão amostral ($s$), coeficiente de variação ($\text{CV} = 100 \cdot s / \bar{x}$) e intervalo de confiança de 95\% baseado na distribuição $t$ de Student com $n - 1 = 29$ graus de liberdade ($t_{0{,}975,\,29} \approx 2{,}045$):
 \[
-\text{IC}_{95\%} = \bar{x} \pm 1{,}96 \cdot \frac{s}{\sqrt{n}}, \qquad n = 30.
+\text{IC}_{95\%} = \bar{x} \pm t_{0{,}975,\,29} \cdot \frac{s}{\sqrt{n}}, \qquad n = 30.
 \]
 Como observação metodológica, os códigos utilizam os temporizadores nativos de cada ambiente: \texttt{clock()} nos Capítulos~2--5, \texttt{omp\_get\_wtime()} no Capítulo~6, \texttt{time.time()} em Python/PyTorch e \texttt{dsecnd()} em MKL. Na versão GPU, chamadas \texttt{torch.cuda.synchronize()} delimitam o kernel sobre tensores já residentes na memória de vídeo, isolando o custo computacional do produto matricial. Para a análise de estabilidade temporal, as amostras são indexadas pela ordem sequencial da iteração ($1$ a $30$), contornando a ausência de carimbos de data/hora (\texttt{N/A}) em parte dos registros brutos de \texttt{mkl} e \texttt{chapter1}.
 
@@ -132,7 +132,7 @@ e compara cada elemento calculado contra um produto de referência acumulado em 
 \[
 \left|C_{\text{obtido}}[i,j] - C_{\text{ref}}[i,j]\right| \le 10^{-10} + 10^{-10}\left|C_{\text{ref}}[i,j]\right|.
 \]
-Nas versões C dos Capítulos~2--6, duas invocações consecutivas sem zerar $C$ validam explicitamente tanto $A B$ quanto a semântica de acumulação $2(A B)$ para $N = 32$ e $N = 512$, antes da reinicialização das matrizes de desempenho. Na bateria de validação executada com GCC~16.2.0 (\texttt{parametric\_bench.c}), todas as 11 variantes testadas (\texttt{ch2}, \texttt{ch3}, \texttt{ch4} com \texttt{UNROLL} $\in \{1,2,4,8\}$, \texttt{ch5} com \texttt{BLOCKSIZE} $\in \{16,32,64,128\}$ e \texttt{ch6}) foram aprovadas sem desvios acima de $10^{-10}$.
+Nas versões C dos Capítulos~2--6, duas invocações consecutivas sem zerar $C$ validam explicitamente tanto $A B$ quanto a semântica de acumulação $2(A B)$ para $N = 32$ e $N = 512$, antes da reinicialização das matrizes de desempenho. Na bateria de validação executada, foram aprovadas sem desvios acima de $10^{-10}$ tanto a base em Python (\texttt{Chapter1/main\_algorithm.py} via \texttt{validate\_numeric.py}) quanto todas as 11 variantes C compiladas com GCC~16.2.0 (\texttt{ch2}, \texttt{ch3}, \texttt{ch4} com \texttt{UNROLL} $\in \{1,2,4,8\}$, \texttt{ch5} com \texttt{BLOCKSIZE} $\in \{16,32,64,128\}$ e \texttt{ch6}). Para isolar o Capítulo~3 estritamente sem FMA, o \texttt{Makefile} e o \emph{harness} paramétrico desabilitam a contração automática de ponto flutuante (\texttt{-mno-fma -ffp-contract=off}).
 
 \subsection*{2.4 Organização Modular do Repositório}
 Todo o projeto foi estruturado para o novo repositório da disciplina (\url{https://github.com/juniorcomp/arqcomp_26_2}) com o objetivo de agregar e organizar o trabalho em submódulos Git independentes e rastreáveis. O código-fonte, os dados experimentais e o relatório deste trabalho estão disponíveis no submódulo dedicado \texttt{DGEMM} (\url{https://github.com/juniorcomp/DGEMM}), no qual cada etapa da progressão do livro e cada referência externa ocupa um diretório próprio (\texttt{Chapter1} a \texttt{Chapter6}, \texttt{MKL}, \texttt{PyTorch\_CPU} e \texttt{PyTorch\_GPU}), além de \texttt{Relatorio} contendo o código-fonte \LaTeX{} e os gráficos. Os componentes transversais --- automação de compilação (\texttt{Makefile}), orquestração da coleta (\texttt{run\_and\_collect.py}), bateria paramétrica (\texttt{parametric\_bench.c} e \texttt{run\_parametric.py}), cabeçalhos/scripts de validação numérica (\texttt{validate\_numeric.h} e \texttt{validate\_numeric.py}) e bases de dados consolidadas (\texttt{performance\_results.csv} e \texttt{parametric\_results.csv}) --- ficam centralizados na raiz do submódulo, garantindo reprodutibilidade, isolamento entre implementações e facilidade de manutenção.
@@ -143,17 +143,18 @@ Todo o projeto foi estruturado para o novo repositório da disciplina (\url{http
 \section*{\color{pescblue}3. Otimizações Progressivas (``Going Faster'')}
 A progressão de implementações segue fielmente a trilha \emph{Going Faster} de Patterson e Hennessy~\cite{patterson2021} (Seções~1.10, 2.21, 3.8, 4.13, 5.15 e 6.13), adaptando os intrínsecos vetoriais do livro (originalmente escritos para AVX-512 na 2.\textordfeminine{} edição RISC-V) à extensão AVX2 disponível na plataforma Intel Core i9-9900.
 
-\subsection*{3.1 Base Python e Base C (Seções 1.10 e 2.21 --- Capítulos 1 e 2)}
+\subsection*{3.1 Base em Python (Seção 1.10 --- Capítulo 1)}
 Seguindo a Seção~1.10 (p.~49) de~\cite{patterson2021}, o Capítulo~1 implementa os três laços aninhados ($i, j, k$) em Python puro sobre listas de listas. A tipagem dinâmica, o despacho de \emph{bytecode}, o indirecionamento de ponteiros de objetos e a ausência de localidade espacial restringem a vazão a $0{,}072$ produtos/s ($0{,}0193$~GFLOPS nominais).
 
+\subsection*{3.2 Base Escalar em C (Seção 2.21 --- Capítulo 2)}
 Seguindo a Seção~2.21 (p.~169--170, Fig.~2.43) de~\cite{patterson2021}, o Capítulo~2 reescreve o algoritmo em C com vetores contíguos em precisão dupla e compilação otimizada (\texttt{-O3}), mantendo a estrutura de três laços com acumulador escalar \texttt{cij} em registrador durante o laço interno em $k$. A eliminação do \emph{overhead} interpretado e a melhoria na localidade espacial elevam o desempenho para $5{,}538$ produtos/s ($1{,}4867$~GFLOPS, $\text{CV} = 0{,}90\%$). Apesar de ser cerca de $77\times$ mais rápido que o Python em taxa nominal, o código ainda executa operações escalares e sofre com acessos de passo $N$ em $A[i + k \cdot N]$ quando $k$ varia no laço mais interno.
 
-\subsection*{3.2 Paralelismo de Subpalavra com AVX2 (Seção 3.8 --- Capítulo 3)}
+\subsection*{3.3 Paralelismo de Subpalavra com AVX2 (Seção 3.8 --- Capítulo 3)}
 A Seção~3.8 (p.~237--238, Fig.~3.19) de~\cite{patterson2021} introduz o paralelismo em nível de dados (DLP) por meio de intrínsecos SIMD. Enquanto o texto da 2.\textordfeminine{} edição ilustra o núcleo com registradores AVX-512 de 512~bits (\texttt{\_\_m512d}, 8~\texttt{double} por instrução e passo \texttt{i += 8}), a microarquitetura Coffee Lake (Core i9-9900) suporta AVX2 de 256~bits~\cite{intel_intrinsics}. Assim, o Capítulo~3 adapta o núcleo para registradores YMM (\texttt{\_\_m256d}, 4~\texttt{double} por instrução e passo \texttt{i += 4}), com alocação alinhada em 32~bytes (\texttt{\_aligned\_malloc}), cargas/escritas alinhadas (\texttt{\_mm256\_load\_pd} e \texttt{\_mm256\_store\_pd}), replicação escalar (\texttt{\_mm256\_broadcast\_sd}) e operações separadas de multiplicação e soma (\texttt{\_mm256\_mul\_pd} e \texttt{\_mm256\_add\_pd}).
 
 Nos dados coletados, o desempenho salta de $1{,}4867$ para \textbf{$6{,}1168$~GFLOPS} (ganho incremental de \textbf{$4{,}11\times$}). O ganho ligeiramente superior ao fator teórico de largura vetorial ($4\times$ para 4 \texttt{double} por registrador) decorre da redução do número de iterações de controle do laço externo, do menor número de instruções de endereçamento e do melhor aproveitamento das unidades de carga vetorial.
 
-\subsection*{3.3 Paralelismo em Nível de Instruções: Desenrolamento e FMA (Seção 4.13 --- Capítulo 4)}
+\subsection*{3.4 Paralelismo em Nível de Instruções: Desenrolamento e FMA (Seção 4.13 --- Capítulo 4)}
 Conforme analisado na Seção~4.13 (p.~363--365, Fig.~4.83) de~\cite{patterson2021}, no Capítulo~3 a dependência verdadeira (\emph{read-after-write}) sobre o único acumulador \texttt{c0} limita o paralelismo em nível de instruções (ILP) em processadores superescalares com emissão múltipla e execução fora de ordem (\emph{multiple-issue, out-of-order}). O Capítulo~4 aplica duas otimizações conjuntas:
 \begin{enumerate}
   \item \textbf{Desenrolamento de laço (\texttt{UNROLL = 4}):} o laço em $i$ avança 16 elementos por iteração, mantendo quatro acumuladores vetoriais independentes (\texttt{c[0..3]}). Assim como destacado na Fig.~4.83 do livro, um único \texttt{vbroadcastsd} de $B[k + j \cdot N]$ é reutilizado pelos quatro acumuladores, amortizando acessos a $B$ e alimentando simultaneamente as duas portas FMA do núcleo Coffee Lake.
@@ -162,14 +163,14 @@ Conforme analisado na Seção~4.13 (p.~363--365, Fig.~4.83) de~\cite{patterson20
 
 O desempenho sobe de $6{,}1168$ para \textbf{$8{,}5353$~GFLOPS} (ganho de \textbf{$1{,}40\times$} sobre o Capítulo~3 e \textbf{$5{,}74\times$} sobre a base C). O ganho é inferior ao teto teórico de $2\times$ do FMA porque, para $N = 512$, o conjunto de trabalho das matrizes ($6$~MB) excede amplamente as caches L1d (32~KB) e L2 (256~KB), tornando o núcleo parcialmente limitado por falhas de cache ao percorrer toda a dimensão $k$.
 
-\subsection*{3.4 Blocagem de Cache / \emph{Tiling} (Seção 5.15 --- Capítulo 5)}
+\subsection*{3.5 Blocagem de Cache / \emph{Tiling} (Seção 5.15 --- Capítulo 5)}
 Seguindo a Seção~5.15 (p.~488--490) de~\cite{patterson2021}, o Capítulo~5 particiona os três laços em submatrizes quadradas de dimensão \texttt{BLOCKSIZE = 32} (\texttt{si}, \texttt{sj}, \texttt{sk}), processando cada bloco via \texttt{do\_block} com desenrolamento e FMA preservados para explorar localidade temporal e espacial na hierarquia de memória.
 
 A análise quantitativa da hierarquia de memória do Core i9-9900 explica diretamente o ganho observado: cada subbloco $32 \times 32$ em precisão dupla ocupa $32 \times 32 \times 8 = 8\text{ KB}$. Assim, os três blocos ativos simultaneamente ($A$, $B$ e $C$) totalizam \textbf{$24\text{ KB}$}, cabendo integralmente na \textbf{cache L1d de $32\text{ KB}$} por núcleo, com margem de $8\text{ KB}$ para variáveis locais e evitar conflitos excessivos de associatividade. Como resultado, cada elemento carregado em L1d é reutilizado 32 vezes antes de ser substituído.
 
 O impacto é imediato: o desempenho dobra mais de duas vezes, saltando de $8{,}5353$ para \textbf{$18{,}8197$~GFLOPS} (ganho incremental de \textbf{$2{,}20\times$} e \textbf{$12{,}66\times$} sobre a base C). Além da velocidade, a previsibilidade espacial reduz drasticamente o ruído de acesso à memória: o coeficiente de variação cai de $3{,}29\%$ (Cap.~4) para apenas \textbf{$0{,}34\%$} (DP de $0{,}064$~GFLOPS). Como limitação estrutural desta versão, $N$ deve ser múltiplo de 32.
 
-\subsection*{3.5 Múltiplos Processadores com OpenMP (Seção 6.13 --- Capítulo 6)}
+\subsection*{3.6 Múltiplos Processadores com OpenMP (Seção 6.13 --- Capítulo 6)}
 Seguindo a Seção~6.13 (p.~581--583) de~\cite{patterson2021}, o Capítulo~6 adiciona paralelismo em nível de threads (TLP / MIMD, Seção~6.3) inserindo \texttt{\#pragma omp parallel for} no laço mais externo de blocos (\texttt{sj})~\cite{openmp2018}. Como cada valor de \texttt{sj} atualiza faixas disjuntas de colunas da matriz $C$, não há condição de corrida nem necessidade de sincronização atômica dentro do núcleo computacional; a leitura de $A$ é compartilhada entre os núcleos.
 
 Atendendo à recomendação metodológica explícita de Patterson e Hennessy na Fig.~6.32 (p.~582) --- segundo a qual a forma mais honesta de avaliar paralelismo é comparar o desempenho \emph{em relação à melhor versão sequencial} ---, o ganho real de paralelização do Capítulo~6 sobre o Capítulo~5 é de \textbf{$4{,}49\times$} ($18{,}8197 \to 84{,}4432$~GFLOPS), acumulando \textbf{$56{,}80\times$} sobre a base C. O escalonamento sublinear frente aos 8 núcleos físicos ($4{,}49\times$ vs. $8\times$ ideal) reflete três fatores microarquiteturais: (i) competição pela largura de banda da cache L3 compartilhada e da DRAM, (ii) \emph{overhead} de barreira ao final de cada chamada de \texttt{dgemm} ($\approx 3{,}2$~ms por produto) e (iii) limitação de potência (\emph{Power Wall}, Seção~1.7 de~\cite{patterson2021}), manifestada na redução da frequência \emph{all-core} AVX2 sob o TDP de 65~W do processador, fenômeno confirmado na Seção~5.2.
@@ -211,14 +212,14 @@ A Tabela~\ref{tab:resultados} consolida os resultados recalculados para todas as
 \textbf{Versão} & \textbf{Prod./s} & \textbf{GFLOPS (Média $\pm$ DP)} & \textbf{IC 95\%} & \textbf{Mediana} & \textbf{CV} & \textbf{Etapa} & \textbf{vs. C} \\
 \midrule
 \texttt{chapter1}* & 0,072 & $0{,}0193 \pm 0{,}0005$ & $\pm 0{,}0002$ & 0,0194 & 2,59\% & --- & Ref. int \\
-\texttt{chapter2} (C) & 5,538 & $1{,}4867 \pm 0{,}0134$ & $\pm 0{,}0048$ & 1,4841 & 0,90\% & --- & $1{,}00\times$ \\
-\texttt{chapter3} & 22,787 & $6{,}1168 \pm 0{,}0475$ & $\pm 0{,}0170$ & 6,1183 & 0,78\% & $4{,}11\times$ & $4{,}11\times$ \\
-\texttt{chapter4} & 31,797 & $8{,}5353 \pm 0{,}2812$ & $\pm 0{,}1006$ & 8,5341 & 3,29\% & $1{,}40\times$ & $5{,}74\times$ \\
-\texttt{chapter5} & 70,109 & $18{,}8197 \pm 0{,}0640$ & $\pm 0{,}0229$ & 18,8231 & 0,34\% & $2{,}20\times$ & $12{,}66\times$ \\
-\texttt{chapter6} & 314,576 & $84{,}4432 \pm 2{,}9162$ & $\pm 1{,}0436$ & 83,8458 & 3,45\% & $4{,}49\times$ & $56{,}80\times$ \\
-\texttt{mkl} & 954,632 & $256{,}2570 \pm 26{,}9525$ & $\pm 9{,}6448$ & 245,9249 & 10,52\% & $3{,}03\times$ & $172{,}37\times$ \\
-\texttt{pytorch\_cpu} & 1068,803 & $286{,}9047 \pm 7{,}3340$ & $\pm 2{,}6244$ & 286,2059 & 2,56\% & $1{,}12\times$ & $192{,}98\times$ \\
-\texttt{pytorch\_gpu} & 1462,261 & $392{,}5226 \pm 1{,}2923$ & $\pm 0{,}4624$ & 392,9202 & 0,33\% & $1{,}37\times$ & $264{,}02\times$ \\
+\texttt{chapter2} (C) & 5,538 & $1{,}4867 \pm 0{,}0134$ & $\pm 0{,}0050$ & 1,4841 & 0,90\% & --- & $1{,}00\times$ \\
+\texttt{chapter3} & 22,787 & $6{,}1168 \pm 0{,}0475$ & $\pm 0{,}0177$ & 6,1183 & 0,78\% & $4{,}11\times$ & $4{,}11\times$ \\
+\texttt{chapter4} & 31,797 & $8{,}5353 \pm 0{,}2812$ & $\pm 0{,}1050$ & 8,5341 & 3,29\% & $1{,}40\times$ & $5{,}74\times$ \\
+\texttt{chapter5} & 70,109 & $18{,}8197 \pm 0{,}0640$ & $\pm 0{,}0239$ & 18,8231 & 0,34\% & $2{,}20\times$ & $12{,}66\times$ \\
+\texttt{chapter6} & 314,576 & $84{,}4432 \pm 2{,}9162$ & $\pm 1{,}0889$ & 83,8458 & 3,45\% & $4{,}49\times$ & $56{,}80\times$ \\
+\texttt{mkl} & 954,632 & $256{,}2570 \pm 26{,}9525$ & $\pm 10{,}0642$ & 245,9249 & 10,52\% & $3{,}03\times$ & $172{,}37\times$ \\
+\texttt{pytorch\_cpu} & 1068,803 & $286{,}9047 \pm 7{,}3340$ & $\pm 2{,}7385$ & 286,2059 & 2,56\% & $1{,}12\times$ & $192{,}98\times$ \\
+\texttt{pytorch\_gpu} & 1462,261 & $392{,}5226 \pm 1{,}2923$ & $\pm 0{,}4825$ & 392,9202 & 0,33\% & $1{,}37\times$ & $264{,}02\times$ \\
 \bottomrule
 \end{tabularx}}
 \vspace{2pt}
@@ -281,18 +282,62 @@ A Figura~\ref{fig:incremental} destaca o fator de ganho isolado de cada etapa co
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.92\textwidth]{figs/speedup_evolution.png}
-\caption{Evolução global do speedup em escala logarítmica com intervalo de confiança de 95\% (referência nominal sobre a base interpretada em Python; os fatores rigorosos em FP64 relativos à base C constam na Tabela~\ref{tab:resultados}).}
+\begin{tikzpicture}[scale=1.0]
+  % Log10 scale for GFLOPS from 1 to 1000: x = log10(GFLOPS) * 3.2 (range 0..9.6)
+  \foreach \x/\lbl in {0.0/1, 3.2/10, 6.4/100, 9.6/1000} {
+    \draw[gray!30, dashed] (\x,0) -- (\x,5.25);
+    \draw[pescblue] (\x,0) -- (\x,-0.08) node[below=2pt, font=\scriptsize] {\lbl};
+  }
+  \draw[pescblue, thick] (0,0) -- (0,5.3);
+  \draw[pescblue, thick, ->] (0,0) -- (10.0,0) node[right, font=\scriptsize\bfseries] {GFLOPS (log)};
+  % Bars (y from top to bottom: 4.7 down to 0.35, step 0.62)
+  % ch2: 1.4867 -> log10=0.172 -> x=0.55
+  \fill[pescmid] (0,4.55) rectangle (0.55,4.95);
+  \node[left=3pt, font=\scriptsize] at (0,4.75) {\texttt{chapter2} (C)};
+  \node[right=3pt, font=\scriptsize\bfseries, text=pescblue] at (0.55,4.75) {1,49 GFLOPS (1,00$\times$)};
+  % ch3: 6.1168 -> log10=0.7865 -> x=2.52
+  \fill[pescmid] (0,3.93) rectangle (2.52,4.33);
+  \node[left=3pt, font=\scriptsize] at (0,4.13) {\texttt{chapter3} (AVX2)};
+  \node[right=3pt, font=\scriptsize\bfseries, text=pescblue] at (2.52,4.13) {6,12 GFLOPS (4,11$\times$)};
+  % ch4: 8.5353 -> log10=0.9312 -> x=2.98
+  \fill[pescmid] (0,3.31) rectangle (2.98,3.71);
+  \node[left=3pt, font=\scriptsize] at (0,3.51) {\texttt{chapter4} (U4+FMA)};
+  \node[right=3pt, font=\scriptsize\bfseries, text=pescblue] at (2.98,3.51) {8,54 GFLOPS (5,74$\times$)};
+  % ch5: 18.8197 -> log10=1.2746 -> x=4.08
+  \fill[pescmid] (0,2.69) rectangle (4.08,3.09);
+  \node[left=3pt, font=\scriptsize] at (0,2.89) {\texttt{chapter5} (Block 32)};
+  \node[right=3pt, font=\scriptsize\bfseries, text=pescblue] at (4.08,2.89) {18,82 GFLOPS (12,66$\times$)};
+  % ch6: 84.4432 -> log10=1.9266 -> x=6.17
+  \fill[pescblue] (0,2.07) rectangle (6.17,2.47);
+  \node[left=3pt, font=\scriptsize] at (0,2.27) {\texttt{chapter6} (OpenMP)};
+  \node[right=3pt, font=\scriptsize\bfseries, text=pescblue] at (6.17,2.27) {84,44 GFLOPS (56,80$\times$)};
+  % mkl: 256.2570 -> log10=2.4087 -> x=7.71
+  \fill[pescorange] (0,1.45) rectangle (7.71,1.85);
+  \node[left=3pt, font=\scriptsize] at (0,1.65) {\texttt{mkl} (oneMKL)};
+  \node[right=3pt, font=\scriptsize\bfseries, text=pescblue] at (7.71,1.65) {256,26 GFLOPS (172,37$\times$)};
+  % pytorch_cpu: 286.9047 -> log10=2.4577 -> x=7.86
+  \fill[pescorange] (0,0.83) rectangle (7.86,1.23);
+  \node[left=3pt, font=\scriptsize] at (0,1.03) {\texttt{pytorch\_cpu}};
+  \node[right=3pt, font=\scriptsize\bfseries, text=pescblue] at (7.86,1.03) {286,90 GFLOPS (192,98$\times$)};
+  % pytorch_gpu: 392.5226 -> log10=2.5939 -> x=8.30
+  \fill[pescteal] (0,0.21) rectangle (8.30,0.61);
+  \node[left=3pt, font=\scriptsize] at (0,0.41) {\texttt{pytorch\_gpu} (FP64)};
+  \node[right=3pt, font=\scriptsize\bfseries, text=pescteal] at (8.30,0.41) {392,52 GFLOPS (264,02$\times$)};
+\end{tikzpicture}
+\caption{Evolução do desempenho em precisão dupla (GFLOPS em escala logarítmica) e speedup relativo à base escalar em C (\texttt{chapter2}, $N = 512$, 30 amostras).}
 \label{fig:speedup_log}
 \end{figure}
 
 \subsection*{5.2 Dinâmica Térmica (\emph{Turbo Boost}) e Variabilidade}
 A inspeção sequencial das 30 rodadas consecutivas de 60 segundos revela fenômenos térmicos e de escalonamento que médias simples ocultariam (Figura~\ref{fig:estabilidade}):
 \begin{itemize}
-  \item \textbf{Decaimento pós-\emph{Turbo Boost} (Cap.~6 e PyTorch CPU):} no Capítulo~6, a primeira iteração atinge $99{,}08$~GFLOPS, cai para $87{,}65$~GFLOPS na segunda e estabiliza em torno de $83{,}8$~GFLOPS da terceira à trigésima iteração. Comportamento análogo aparece no PyTorch CPU ($319{,}96 \to 296{,}31 \to \sim 285$~GFLOPS). Isso caracteriza a transição da janela inicial de potência máxima (\emph{PL2 / Turbo Boost}) para o regime sustentado limitado pelo TDP de 65~W sob carga AVX2+FMA em todos os núcleos.
+  \item \textbf{Decaimento pós-\emph{Turbo Boost} e regime estacionário (Cap.~6 e PyTorch CPU):} no Capítulo~6, a primeira iteração atinge $99{,}08$~GFLOPS, cai para $87{,}65$~GFLOPS na segunda e estabiliza em torno de $83{,}8$~GFLOPS da terceira à trigésima iteração. Separando o transiente inicial, o regime estacionário (iterações~3--30) registra $83{,}81 \pm 0{,}64$~GFLOPS (reduzindo o desvio padrão em $4{,}6\times$). Comportamento análogo aparece no PyTorch CPU ($319{,}96 \to 296{,}31 \to 285{,}39 \pm 3{,}41$~GFLOPS nas iterações~3--30). Isso caracteriza a transição da janela inicial de potência máxima (\emph{PL2 / Turbo Boost}) para o regime sustentado limitado pelo TDP de 65~W sob carga AVX2+FMA em todos os núcleos.
   \item \textbf{Oscilação acentuada no Intel MKL ($\text{CV} = 10{,}52\%$):} os valores variam entre $222{,}05$ e $315{,}89$~GFLOPS, com mediana ($245{,}92$) abaixo da média ($256{,}26$), indicando alternância entre patamares de frequência e interferência do escalonador de threads do sistema operacional.
   \item \textbf{Alta estabilidade em L1d e GPU:} tanto o Capítulo~5 ($\text{CV} = 0{,}34\%$, execução \emph{single-thread} com \emph{working set} contido em L1d) quanto o PyTorch GPU ($\text{CV} = 0{,}33\%$) mantêm vazão praticamente constante durante todos os 30 minutos de ensaio.
 \end{itemize}
+
+\paragraph{Pico Teórico, Eficiência e Modelo \emph{Roofline}.}
+Na arquitetura Coffee Lake (Intel Core i9-9900), cada núcleo executa até 2 instruções FMA AVX2 por ciclo ($2 \times 4\text{ \texttt{double}} \times 2\text{ FLOPs} = 16\text{ FLOPs/ciclo}$), somando 128~FLOPs/ciclo nos 8 núcleos físicos. Em regime sustentado \emph{all-core} AVX2 ($\approx 4{,}0$~GHz), o pico teórico situa-se próximo de $512$~GFLOPS (e $\approx 73{,}6$~GFLOPS em 1 núcleo a $4{,}6$~GHz). Assim, o Capítulo~5 atinge $\approx 25{,}6\%$ do pico \emph{single-core}, o Capítulo~6 atinge $\approx 16{,}5\%$ do pico \emph{multi-core}, enquanto Intel MKL ($\approx 50{,}1\%$) e PyTorch CPU ($\approx 56{,}0\%$) ultrapassam metade do teto teórico da CPU; já a RTX~4070 alcança $\approx 86{,}3\%$ de seu pico FP64 ($\approx 455$~GFLOPS). Sob o modelo \emph{Roofline}, a intensidade aritmética ideal de $N = 512$ é $2N^3 / (3N^2 \times 8\text{ B}) = N/12 \approx 42{,}7$~FLOPs/byte (região \emph{compute-bound}); porém, sem blocagem, as falhas de cache rebaixam a intensidade efetiva abaixo do ponto de joelho da DRAM ($\sim 10$--$15$~FLOPs/byte), explicando o ganho expressivo do Capítulo~5.
 
 \begin{figure}[H]
 \centering
@@ -396,7 +441,7 @@ $1024 \times 1024$ & $0{,}77 \pm 0{,}05$ & $2{,}67 \pm 0{,}49$ & $5{,}64 \pm 0{,
 \end{table}
 
 \paragraph{Sensibilidade a \texttt{UNROLL} e \texttt{BLOCKSIZE}.}
-A Figura~\ref{fig:unroll_block} apresenta as varreduras de \texttt{UNROLL} (no Cap.~4) e \texttt{BLOCKSIZE} (no Cap.~5) para $N = 512$. Com \texttt{UNROLL = 1}, o FMA atinge apenas $3{,}36$~GFLOPS (idêntico ao Cap.~3 sem FMA, $3{,}37$~GFLOPS), comprovando que sem acumuladores independentes a dependência RAW satura a latência do pipeline. Ao elevar \texttt{UNROLL} para 2, 4 e 8, a vazão cresce monotonicamente até \textbf{$8{,}94$~GFLOPS} (+24\% sobre o padrão \texttt{UNROLL = 4} do livro), pois 8 acumuladores + 1 \emph{broadcast} + 1 carga ocupam 10 registradores YMM, ainda dentro dos 16 disponíveis na arquitetura x86-64 sem \emph{register spilling}. Na blocagem, \textbf{\texttt{BLOCKSIZE = 64}} alcança o pico ($23{,}70$~GFLOPS), superando \texttt{BLOCKSIZE = 32} ($21{,}72$~GFLOPS): como os P-cores Raptor Lake dispõem de L1d de 48~KB e L2 de 1{,}25~MB (bem maiores que os 32~KB/256~KB do Coffee Lake), blocos de $64 \times 64$ ($96$~KB para os 3 subblocos) residem integralmente em L2 com $4\times$ menos transições de bloco.
+A Figura~\ref{fig:unroll_block} apresenta as varreduras de \texttt{UNROLL} (no Cap.~4) e \texttt{BLOCKSIZE} (no Cap.~5) para $N = 512$. Com \texttt{UNROLL = 1}, o FMA atinge apenas $3{,}36$~GFLOPS (idêntico ao Cap.~3 sem FMA, $3{,}37$~GFLOPS), comprovando que sem acumuladores independentes a dependência RAW satura a latência do pipeline. Ao elevar \texttt{UNROLL} para 2, 4 e 8, a vazão cresce monotonicamente até \textbf{$8{,}94$~GFLOPS} (+24\% sobre o padrão \texttt{UNROLL = 4} do livro): como a unidade FMA possui latência de 4 ciclos e throughput de 2 instruções por ciclo, são necessários $4 \times 2 = 8$ acumuladores independentes em voo para ocultar totalmente a latência do pipeline --- e 8 acumuladores + 1 \emph{broadcast} + 1 carga ocupam 10 registradores YMM, ainda dentro dos 16 disponíveis na arquitetura x86-64 sem \emph{register spilling}. Na blocagem, \textbf{\texttt{BLOCKSIZE = 64}} alcança o pico ($23{,}70$~GFLOPS), superando \texttt{BLOCKSIZE = 32} ($21{,}72$~GFLOPS): como os P-cores Raptor Lake dispõem de L1d de 48~KB e L2 de 1{,}25~MB (bem maiores que os 32~KB/256~KB do Coffee Lake), blocos de $64 \times 64$ ($96$~KB para os 3 subblocos) residem integralmente em L2 com $2^3 = 8\times$ menos transições de bloco tridimensionais (\texttt{si}, \texttt{sj}, \texttt{sk}).
 
 \begin{figure}[H]
 \centering
@@ -456,7 +501,7 @@ A Figura~\ref{fig:unroll_block} apresenta as varreduras de \texttt{UNROLL} (no C
 \end{figure}
 
 \paragraph{Escalabilidade OpenMP em Arquitetura Híbrida (P-cores + E-cores).}
-A Figura~\ref{fig:threads} mostra o speedup relativo a 1 thread no Capítulo~6 (seguindo a métrica da Fig.~6.32 de~\cite{patterson2021}). Em $N = 512$, o desempenho sobe de $20{,}09$~GFLOPS (1~thread) para o pico de $37{,}83$~GFLOPS em 6~threads ($1{,}88\times$) e recua ligeiramente em 8 e 12~threads ($36{,}04$ e $35{,}33$~GFLOPS), pois há apenas $512/32 = 16$ iterações externas em \texttt{sj}. Em $N = 1024$ (32 blocos em \texttt{sj}), o crescimento continua até 12~threads ($16{,}94 \to 33{,}86$~GFLOPS, fator $2{,}00\times$). A saturação em torno de $2\times$ explica-se pela combinação de dois fatores característicos de processadores móveis híbridos: (i) o escalonamento \texttt{schedule(static)} atribui carga igual a P-cores rápidos e E-cores mais lentos, criando desbalanceamento na barreira, e (ii) o envelope de potência de 15~W (\emph{Power Wall}) reduz a frequência global quando múltiplos núcleos executam AVX2+FMA simultaneamente.
+A Figura~\ref{fig:threads} apresenta o desempenho em GFLOPS e o speedup relativo a 1 thread no Capítulo~6 (seguindo a métrica da Fig.~6.32 de~\cite{patterson2021}). Em $N = 512$, o desempenho sobe de $20{,}09$~GFLOPS (1~thread) para o pico de $37{,}83$~GFLOPS em 6~threads ($1{,}88\times$) e recua ligeiramente em 8 e 12~threads ($36{,}04$ e $35{,}33$~GFLOPS), pois há apenas $512/32 = 16$ iterações externas em \texttt{sj}. Em $N = 1024$ (32 blocos em \texttt{sj}), o crescimento continua até 12~threads ($16{,}94 \to 33{,}86$~GFLOPS, fator $2{,}00\times$). Nota-se que os valores de 12~threads na Figura~\ref{fig:threads} ($35{,}33$ e $33{,}86$~GFLOPS) são inferiores aos da Tabela~\ref{tab:param_n} ($41{,}87$ e $42{,}35$~GFLOPS) porque a varredura de threads executou ao final da bateria contínua, já sob regime térmico sustentado de 15~W (\emph{thermal throttling}), enquanto a Tabela~\ref{tab:param_n} beneficiou-se da janela inicial de \emph{Turbo Boost}. A saturação em torno de $2\times$ explica-se pela combinação de dois fatores característicos de processadores móveis híbridos: (i) o escalonamento \texttt{schedule(static)} atribui carga igual a P-cores rápidos e E-cores mais lentos, criando desbalanceamento na barreira, e (ii) o envelope de potência de 15~W (\emph{Power Wall}) reduz a frequência global quando múltiplos núcleos executam AVX2+FMA simultaneamente.
 
 \begin{figure}[H]
 \centering
@@ -491,6 +536,27 @@ A Figura~\ref{fig:threads} mostra o speedup relativo a 1 thread no Capítulo~6 (
 \caption{Escalabilidade OpenMP do Capítulo~6 na CPU híbrida Intel Core i5-1334U (2 P-cores + 8 E-cores) para $N = 512$ e $N = 1024$.}
 \label{fig:threads}
 \end{figure}
+
+\paragraph{Comparação Direta Entre Plataformas ($N = 512$).}
+A Tabela~\ref{tab:comp_plat} contrasta as duas CPUs avaliadas para $N = 512$. Embora o i5-1334U supere o i9-9900 em \emph{single-thread} com blocagem ($22{,}18$ vs. $18{,}82$~GFLOPS, graças à L1d de 48~KB e IPC mais recente da 13.\textordfeminine{} geração), o i9-9900 de mesa (8 P-cores homogêneos e TDP de 65~W) entrega o dobro do desempenho em OpenMP ($84{,}44$ vs. $41{,}87$~GFLOPS), evidenciando o impacto combinado da homogeneidade de núcleos e do orçamento térmico em cargas \emph{multithread} AVX2.
+
+\begin{table}[H]
+\centering
+\caption{Comparação direta entre as plataformas Intel Core i9-9900 (65~W, 8 P-cores) e Intel Core i5-1334U (15~W, 2 P + 8 E-cores) para $N = 512$.}
+\label{tab:comp_plat}
+{\small\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{@{}L{3.5cm}C{3.2cm}C{3.2cm}Y@{}}
+\toprule
+\textbf{Versão ($N = 512$)} & \textbf{Core i9-9900 (GFLOPS)} & \textbf{Core i5-1334U (GFLOPS)} & \textbf{Fator i9 / i5} \\
+\midrule
+Cap. 2 (C base) & $1{,}49 \pm 0{,}01$ & $0{,}95 \pm 0{,}04$ & $1{,}57\times$ \\
+Cap. 3 (AVX2) & $6{,}12 \pm 0{,}05$ & $3{,}37 \pm 0{,}06$ & $1{,}82\times$ \\
+Cap. 4 (Unroll 4 + FMA) & $8{,}54 \pm 0{,}28$ & $7{,}61 \pm 0{,}38$ & $1{,}12\times$ \\
+Cap. 5 (Blocking 32) & $18{,}82 \pm 0{,}06$ & $\mathbf{22{,}18 \pm 0{,}28}$ & $0{,}85\times$ \\
+Cap. 6 (OpenMP) & $\mathbf{84{,}44 \pm 2{,}92}$ & $41{,}87 \pm 1{,}32$ & $2{,}02\times$ \\
+\bottomrule
+\end{tabularx}}
+\end{table}
 
 % ==================== SEÇÃO 6 ====================
 \section*{\color{pescblue}6. Conclusão e Trabalhos Futuros}

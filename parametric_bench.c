@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Chapter 2: C scalar i-j-k (column-major, non-unit stride on A) */
 static void dgemm_ch2(size_t n, double *A, double *B, double *C) {
     for (size_t i = 0; i < n; ++i) {
         for (size_t j = 0; j < n; ++j) {
@@ -19,6 +20,21 @@ static void dgemm_ch2(size_t n, double *A, double *B, double *C) {
     }
 }
 
+/* Loop permutation: j-k-i (unit stride on both A and C in column-major) */
+static void dgemm_ch2_jki(size_t n, double *A, double *B, double *C) {
+    for (size_t j = 0; j < n; ++j) {
+        for (size_t k = 0; k < n; ++k) {
+            double bkj = B[k + j * n];
+            double *c_col = C + j * n;
+            const double *a_col = A + k * n;
+            for (size_t i = 0; i < n; ++i) {
+                c_col[i] += a_col[i] * bkj;
+            }
+        }
+    }
+}
+
+/* Chapter 3: AVX2 strictly WITHOUT FMA (compiled with -ffp-contract=off) */
 static void dgemm_ch3(size_t n, double *A, double *B, double *C) {
     for (size_t i = 0; i < n; i += 4) {
         for (size_t j = 0; j < n; ++j) {
@@ -91,8 +107,32 @@ DEFINE_BLOCK_KERNELS(32)
 DEFINE_BLOCK_KERNELS(64)
 DEFINE_BLOCK_KERNELS(128)
 
-static void dgemm_ch6_b32(size_t n, double *A, double *B, double *C) {
+static void dgemm_ch6_static(size_t n, double *A, double *B, double *C) {
     #pragma omp parallel for schedule(static)
+    for (size_t sj = 0; sj < n; sj += 32)
+        for (size_t si = 0; si < n; si += 32)
+            for (size_t sk = 0; sk < n; sk += 32)
+                do_block_b32(n, si, sj, sk, A, B, C);
+}
+
+static void dgemm_ch6_dynamic(size_t n, double *A, double *B, double *C) {
+    #pragma omp parallel for schedule(dynamic, 1)
+    for (size_t sj = 0; sj < n; sj += 32)
+        for (size_t si = 0; si < n; si += 32)
+            for (size_t sk = 0; sk < n; sk += 32)
+                do_block_b32(n, si, sj, sk, A, B, C);
+}
+
+static void dgemm_ch6_guided(size_t n, double *A, double *B, double *C) {
+    #pragma omp parallel for schedule(guided)
+    for (size_t sj = 0; sj < n; sj += 32)
+        for (size_t si = 0; si < n; si += 32)
+            for (size_t sk = 0; sk < n; sk += 32)
+                do_block_b32(n, si, sj, sk, A, B, C);
+}
+
+static void dgemm_ch6_collapse(size_t n, double *A, double *B, double *C) {
+    #pragma omp parallel for collapse(2) schedule(dynamic, 1)
     for (size_t sj = 0; sj < n; sj += 32)
         for (size_t si = 0; si < n; si += 32)
             for (size_t sk = 0; sk < n; sk += 32)
@@ -118,6 +158,7 @@ int main(int argc, char *argv[]) {
 
     int unroll = 4, blocksize = 32;
     if (strcmp(kname, "ch2") == 0) { active_kernel = dgemm_ch2; unroll = 1; blocksize = 0; }
+    else if (strcmp(kname, "ch2_jki") == 0) { active_kernel = dgemm_ch2_jki; unroll = 1; blocksize = 0; }
     else if (strcmp(kname, "ch3") == 0) { active_kernel = dgemm_ch3; unroll = 1; blocksize = 0; }
     else if (strcmp(kname, "ch4_u1") == 0) { active_kernel = dgemm_ch4_u1; unroll = 1; blocksize = 0; }
     else if (strcmp(kname, "ch4_u2") == 0) { active_kernel = dgemm_ch4_u2; unroll = 2; blocksize = 0; }
@@ -127,7 +168,10 @@ int main(int argc, char *argv[]) {
     else if (strcmp(kname, "ch5") == 0 || strcmp(kname, "ch5_b32") == 0) { active_kernel = dgemm_ch5_b32; unroll = 4; blocksize = 32; }
     else if (strcmp(kname, "ch5_b64") == 0) { active_kernel = dgemm_ch5_b64; unroll = 4; blocksize = 64; }
     else if (strcmp(kname, "ch5_b128") == 0) { active_kernel = dgemm_ch5_b128; unroll = 4; blocksize = 128; }
-    else if (strcmp(kname, "ch6") == 0) { active_kernel = dgemm_ch6_b32; unroll = 4; blocksize = 32; }
+    else if (strcmp(kname, "ch6") == 0 || strcmp(kname, "ch6_static") == 0) { active_kernel = dgemm_ch6_static; unroll = 4; blocksize = 32; }
+    else if (strcmp(kname, "ch6_dyn") == 0) { active_kernel = dgemm_ch6_dynamic; unroll = 4; blocksize = 32; }
+    else if (strcmp(kname, "ch6_guided") == 0) { active_kernel = dgemm_ch6_guided; unroll = 4; blocksize = 32; }
+    else if (strcmp(kname, "ch6_coll") == 0) { active_kernel = dgemm_ch6_collapse; unroll = 4; blocksize = 32; }
     else {
         fprintf(stderr, "Unknown kernel: %s\n", kname);
         return 2;

@@ -2,7 +2,7 @@
 
 - **PDF final:** [DGEMM.pdf](DGEMM.pdf)
 - **Fonte LaTeX:** [LaTeX/main.tex](LaTeX/main.tex)
-- **Recursos necessários:** `LaTeX/poli-logo.pdf` e `LaTeX/figs/speedup_evolution.png` (os demais gráficos são vetoriais gerados diretamente via TikZ no `main.tex`).
+- **Recursos necessários:** `LaTeX/poli-logo.pdf` (todos os gráficos do relatório são vetoriais gerados diretamente via TikZ no `main.tex`).
 
 ## Como Compilar
 

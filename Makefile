@@ -5,6 +5,7 @@ CC = gcc
 CFLAGS = -O3 -Wall -Wno-unknown-pragmas
 
 # Specific flags for different versions
+AVX_NOFMA_FLAGS = -mavx2 -mno-fma -ffp-contract=off
 AVX_FLAGS = -mavx2 -mfma
 OMP_FLAGS = -fopenmp
 
@@ -25,10 +26,10 @@ ch2: Chapter2/program.exe
 Chapter2/program.exe: Chapter2/main_algorithm.c validate_numeric.h
 	$(CC) $(CFLAGS) -o "$@" "$<"
 
-# Chapter 3: AVX implementation
+# Chapter 3: AVX2 implementation (strictly without FMA)
 ch3: Chapter3/program.exe
 Chapter3/program.exe: Chapter3/main_algorithm.c validate_numeric.h
-	$(CC) $(CFLAGS) $(AVX_FLAGS) -o "$@" "$<"
+	$(CC) $(CFLAGS) $(AVX_NOFMA_FLAGS) -o "$@" "$<"
 
 # Chapter 4: AVX with loop unrolling
 ch4: Chapter4/program.exe

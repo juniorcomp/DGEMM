@@ -5,7 +5,7 @@
 #include <time.h>
 #include <malloc.h>
 
-#define UNROLL 4  // processes 32 columns at a time
+#define UNROLL 4  // processes 16 elements in i per iteration (4 YMM registers x 4 doubles)
 
 double dgemm (size_t n, double* A, double* B, double* C)
 {
