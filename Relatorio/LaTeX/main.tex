@@ -18,7 +18,7 @@
   linkcolor=pescblue,
   urlcolor=pescblue,
   citecolor=pescblue,
-  pdfauthor={Paulo Cesar Vaz; Jeson Wen Chen; João Batista Alves Brasil Junior},
+  pdfauthor={Jeson Wen Chen; João Batista Alves Brasil Junior; Paulo Cesar Vaz de Barros},
   pdftitle={Otimização e Análise Arquitetural do DGEMM},
   pdfsubject={EEL580 - Arquitetura de Computadores; Turma de 2026.2}
 }
@@ -65,9 +65,9 @@ Professor: Diego Leonel Cadete Dutra\par
 \vspace{0.75cm}
 {\large\bfseries Integrantes}\par
 \vspace{0.15cm}
-Paulo Cesar Vaz\par
 Jeson Wen Chen\par
 João Batista Alves Brasil Junior\par
+Paulo Cesar Vaz de Barros\par
 \vspace{0.4cm}
 {\large Turma de 2026.2}\par
 \vfill
@@ -135,7 +135,7 @@ e compara cada elemento calculado contra um produto de referência acumulado em 
 Nas versões C dos Capítulos~2--6, duas invocações consecutivas sem zerar $C$ validam explicitamente tanto $A B$ quanto a semântica de acumulação $2(A B)$ para $N = 32$ e $N = 512$, antes da reinicialização das matrizes de desempenho. Na bateria de validação executada com GCC~16.2.0 (\texttt{parametric\_bench.c}), todas as 11 variantes testadas (\texttt{ch2}, \texttt{ch3}, \texttt{ch4} com \texttt{UNROLL} $\in \{1,2,4,8\}$, \texttt{ch5} com \texttt{BLOCKSIZE} $\in \{16,32,64,128\}$ e \texttt{ch6}) foram aprovadas sem desvios acima de $10^{-10}$.
 
 \subsection*{2.4 Organização Modular do Repositório}
-Todo o projeto foi estruturado para o novo repositório da disciplina com o objetivo de agregar e organizar o trabalho em submódulos independentes e rastreáveis. Dentro do módulo \texttt{DGEMM}, cada etapa da progressão do livro e cada referência externa ocupa um submódulo dedicado (\texttt{Chapter1} a \texttt{Chapter6}, \texttt{MKL}, \texttt{PyTorch\_CPU} e \texttt{PyTorch\_GPU}), além do submódulo \texttt{Relatorio} contendo o código-fonte \LaTeX{} e os gráficos. Os componentes transversais --- automação de compilação (\texttt{Makefile}), orquestração da coleta (\texttt{run\_and\_collect.py}), cabeçalhos/scripts de validação numérica (\texttt{validate\_numeric.h} e \texttt{validate\_numeric.py}) e bases de dados consolidadas (\texttt{performance\_results.csv}) --- ficam centralizados na raiz do módulo, garantindo reprodutibilidade, isolamento entre implementações e facilidade de manutenção.
+Todo o projeto foi estruturado para o novo repositório da disciplina (\url{https://github.com/juniorcomp/arqcomp_26_2}) com o objetivo de agregar e organizar o trabalho em submódulos Git independentes e rastreáveis. O código-fonte, os dados experimentais e o relatório deste trabalho estão disponíveis no submódulo dedicado \texttt{DGEMM} (\url{https://github.com/juniorcomp/DGEMM}), no qual cada etapa da progressão do livro e cada referência externa ocupa um diretório próprio (\texttt{Chapter1} a \texttt{Chapter6}, \texttt{MKL}, \texttt{PyTorch\_CPU} e \texttt{PyTorch\_GPU}), além de \texttt{Relatorio} contendo o código-fonte \LaTeX{} e os gráficos. Os componentes transversais --- automação de compilação (\texttt{Makefile}), orquestração da coleta (\texttt{run\_and\_collect.py}), bateria paramétrica (\texttt{parametric\_bench.c} e \texttt{run\_parametric.py}), cabeçalhos/scripts de validação numérica (\texttt{validate\_numeric.h} e \texttt{validate\_numeric.py}) e bases de dados consolidadas (\texttt{performance\_results.csv} e \texttt{parametric\_results.csv}) --- ficam centralizados na raiz do submódulo, garantindo reprodutibilidade, isolamento entre implementações e facilidade de manutenção.
 
 \clearpage
 
