@@ -1,106 +1,75 @@
-# Entrega — DGEMM
+# DGEMM — Otimizações Progressivas e Análise Arquitetural
 
-**Integrantes:** Jeson Wen Chen; João Junior; Paulo César Vaz.  
-**Turma:** 2026.2 — EEL580, Arquitetura de Computadores.
-
-Relatório final: [Relatorio/DGEMM.pdf](Relatorio/DGEMM.pdf).  
-Fonte do relatório: [Relatorio/LaTeX/main.tex](Relatorio/LaTeX/main.tex).
-
-As instruções e descrições anteriores abaixo são material de apoio. Para o estado
-atual, resultados e limitações, consulte o relatório final e
-[INSTRUCOES_CODIGO.md](INSTRUCOES_CODIGO.md). Os CSVs e análises históricos foram
-preservados como dados de referência; não representam medições novas do trio.
-Executáveis e bibliotecas compiladas antigas não acompanham esta entrega:
-recompile os códigos antes de executar. Esta organização não realizou simulações
-nem benchmarks novos. As referências bibliográficas dos PDFs permanecem pendentes
-de inclusão manual, conforme o README de cada relatório.
+**Disciplina:** EEL580 — Arquitetura de Computadores (UFRJ / Escola Politécnica)  
+**Professor:** Diego Leonel Cadete Dutra  
+**Turma:** 2026.2  
+**Integrantes:** Paulo Cesar Vaz; Jeson Wen Chen; João Batista Alves Brasil Junior
 
 ---
 
-# Matrix Multiplication Performance Analysis
+## Visão Geral
 
-This repository contains different implementations of matrix multiplication, and a Python script to automate the process of running them, collecting performance data, and saving it to a CSV file.
+Este submódulo reúne as implementações, os validadores numéricos, os scripts de benchmark, os dados experimentais e o relatório em LaTeX do estudo de desempenho da multiplicação de matrizes densas em precisão dupla (**DGEMM**), seguindo a trilha *Going Faster* de Patterson e Hennessy (*Computer Organization and Design RISC-V Edition*, 2ª ed., 2021) e estendendo a investigação para bibliotecas especializadas e análise paramétrica.
 
-## Overview
+### Estrutura do Módulo
 
-The `run_and_collect.py` script is the main tool for this analysis. It can:
-- Compile C implementations using `make`.
-- Run different versions of the matrix multiplication algorithm (Python, C, MKL, PyTorch).
-- Execute each version multiple times.
-- Parse the output to extract key performance metrics (matrix size N, number of multiplications, execution time).
-- Calculate GFLOPS (GigaFLOPs per second).
-- Store the results in a CSV file for further analysis.
+| Caminho | Descrição |
+| :--- | :--- |
+| `Chapter1/main_algorithm.py` | Base em Python puro (Seção 1.10) |
+| `Chapter2/main_algorithm.c` | Base escalar em C (Seção 2.21) |
+| `Chapter3/main_algorithm.c` | Vetorização SIMD com AVX2 (Seção 3.8, adaptado para 256 bits) |
+| `Chapter4/main_algorithm.c` | Desenrolamento de laço (`UNROLL = 4`) + FMA (Seção 4.13) |
+| `Chapter5/main_algorithm.c` | Blocagem de cache (`BLOCKSIZE = 32`) + FMA (Seção 5.15) |
+| `Chapter6/main_algorithm.c` | Paralelização *multithread* com OpenMP (Seção 6.13) |
+| `MKL/main_algorithm.c` | Referência com Intel oneMKL (`cblas_dgemm`) |
+| `PyTorch_CPU/main_algorithm.py` | Referência com PyTorch em CPU (`float64`) |
+| `PyTorch_GPU/main_algorithm.py` | Referência com PyTorch em GPU CUDA (`float64`) |
+| `validate_numeric.h` / `validate_numeric.py` | Validação numérica independente (`atol = rtol = 1e-10`) |
+| `parametric_bench.c` / `run_parametric.py` | Validação e varredura paramétrica (`N`, `UNROLL`, `BLOCKSIZE`, threads) |
+| `Makefile` / `run_and_collect.py` | Compilação e coleta automatizada dos benchmarks |
+| `performance_results.csv` | 270 amostras da campanha principal ($N = 512$, 30 rodadas de 60 s) |
+| `aggregated_performance_results.csv` | Estatísticas agregadas da campanha principal |
+| `parametric_results.csv` | Resultados do estudo paramétrico (Intel Core i5-1334U, GCC 16.2.0) |
+| `analise_desempenho.ipynb` | Notebook de análise exploratória e visualização |
+| `Relatorio/` | Relatório final (`DGEMM.pdf`) e fonte LaTeX (`Relatorio/LaTeX/main.tex`) |
 
-## Algorithm Versions
+---
 
-The following algorithm versions are supported:
+## Como Compilar e Executar
 
-- `chapter1`: A simple Python implementation.
-- `chapter2`: A basic C implementation.
-- `chapter3`: C implementation with optimizations.
-- `chapter4`: C implementation with further optimizations.
-- `chapter5`: C implementation with more optimizations.
-- `chapter6`: C implementation with advanced optimizations.
-- `mkl`: An implementation using Intel's Math Kernel Library (MKL).
-- `pytorch_cpu`: A PyTorch implementation running on the CPU.
-- `pytorch_gpu`: A PyTorch implementation running on the GPU.
+### Pré-requisitos
+- **Windows:** GCC/MinGW-w64 com suporte a AVX2, FMA e OpenMP (ex.: WinLibs via `winget install -e --id BrechtSanders.WinLibs.POSIX.UCRT`) e Python 3.
+- **Opcional:** Intel oneAPI/MKL (`MKLROOT` e `CMPLR_ROOT`) e PyTorch com CUDA.
 
-## Prerequisites
-
-Before running the script, ensure you have the following installed:
-
-- **Python 3**: The script is written in Python.
-- **Make**: Required to compile the C versions of the algorithm. Ensure `make` is available in your system's PATH.
-- **GCC**: Required by `make` to compile the C source files.
-- **Python environments**: The `pytorch_cpu` and `pytorch_gpu` versions require specific Python environments with PyTorch installed. You may need to update the paths to the Python interpreters in the `CONFIG` dictionary within the `run_and_collect.py` script.
-
-## How to Use
-
-You can run the script from your terminal.
-
-### Basic Usage
-
-To run all available algorithm versions with a single iteration each:
-
-```bash
-python run_and_collect.py
+### 1. Compilar capítulos individuais (Makefile)
+```powershell
+make ch2 ch3 ch4 ch5 ch6
 ```
 
-This will create a `performance_results.csv` file with the results.
+### 2. Executar a campanha principal automatizada
+```powershell
+python run_and_collect.py --versions chapter2 chapter3 chapter4 chapter5 chapter6 --num_iterations 5 --output_csv resultados.csv
+```
 
-### Command-Line Arguments
+### 3. Executar a validação numérica e o estudo paramétrico
+```powershell
+python run_parametric.py
+```
+O script compila `parametric_bench.c` com `-O3 -mavx2 -mfma -fopenmp`, valida numericamente todas as 11 variantes (`atol = rtol = 1e-10`) e gera `parametric_results.csv` com as varreduras de $N \in \{64, 128, 256, 512, 1024\}$, `UNROLL` $\in \{1, 2, 4, 8\}$, `BLOCKSIZE` $\in \{16, 32, 64, 128\}$ e threads OpenMP ($1$ a $12$).
 
-The script accepts the following arguments:
+---
 
-- `--versions`: Specify which versions to run. You can provide one or more version names separated by spaces. If not provided, all versions will be run.
-  
-  Example:
-  ```bash
-  python run_and_collect.py --versions chapter1 chapter2 mkl
-  ```
+## Resumo dos Resultados Principais ($N = 512$)
 
-- `--num_iterations`: The number of times to run each specified version. The results will be aggregated. Default is 1.
+| Versão | GFLOPS (Média ± DP) | Speedup vs. C (`chapter2`) |
+| :--- | :---: | :---: |
+| `chapter2` (C base) | 1,49 ± 0,01 | 1,00× |
+| `chapter3` (AVX2) | 6,12 ± 0,05 | 4,11× |
+| `chapter4` (Unroll + FMA) | 8,54 ± 0,28 | 5,74× |
+| `chapter5` (Blocking 32) | 18,82 ± 0,06 | 12,66× |
+| `chapter6` (OpenMP) | 84,44 ± 2,92 | 56,80× |
+| `mkl` (Intel MKL) | 256,26 ± 26,95 | 172,37× |
+| `pytorch_cpu` | 286,90 ± 7,33 | 192,98× |
+| `pytorch_gpu` (CUDA FP64) | 392,52 ± 1,29 | 264,02× |
 
-  Example:
-  ```bash
-  python run_and_collect.py --versions chapter6 --num_iterations 10
-  ```
-
-- `--output_csv`: The name of the CSV file to save the results to. Default is `performance_results.csv`.
-
-  Example:
-  ```bash
-  python run_and_collect.py --output_csv my_results.csv
-  ```
-
-## Output CSV Format
-
-The output CSV file will have the following columns:
-
-- `version`: The name of the algorithm version.
-- `iteration`: The number of the iteration.
-- `n`: The size of the matrix (N x N).
-- `multiplications`: The total number of matrix multiplications performed across the iteration.
-- `total_time`: The total execution time in seconds for the iteration iterations.
-- `gflops`: The calculated GFLOPS (GigaFLOPs per second) based on the iteration data.
-- `timestamp`: The date and time when the data was logged.
+Mais detalhes, gráficos e análise microarquitetural completa em [Relatorio/LaTeX/main.tex](Relatorio/LaTeX/main.tex).
