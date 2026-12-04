@@ -403,7 +403,7 @@ A Figura~\ref{fig:unroll_block} apresenta as varreduras de \texttt{UNROLL} (no C
 \begin{tikzpicture}[scale=1.0]
   % Painel Esquerdo: UNROLL (y: 0..10 -> 0..3.5, scale 0.35)
   \begin{scope}[xshift=0cm]
-    \node[above, font=\footnotesize\bfseries, text=pescblue] at (2.8,3.8) {Desenrolamento (\texttt{UNROLL}) -- Cap. 4 ($N=512$)};
+    \node[above, font=\footnotesize\bfseries, text=pescblue] at (2.8,3.8) {Desenrolamento (\texttt{UNROLL})};
     \foreach \y/\lbl in {0.7/2, 1.4/4, 2.1/6, 2.8/8, 3.5/10} {
       \draw[gray!30, dashed] (0,\y) -- (5.5,\y);
       \draw[pescblue] (-0.08,\y) -- (0,\y) node[left=2pt, font=\tiny] {\lbl};
@@ -426,7 +426,7 @@ A Figura~\ref{fig:unroll_block} apresenta as varreduras de \texttt{UNROLL} (no C
 
   % Painel Direito: BLOCKSIZE (y: 18..26 -> 0..3.5, scale 0.4375)
   \begin{scope}[xshift=7.4cm]
-    \node[above, font=\footnotesize\bfseries, text=pescblue] at (2.8,3.8) {Tamanho de Bloco (\texttt{BLOCKSIZE}) -- Cap. 5 ($N=512$)};
+    \node[above, font=\footnotesize\bfseries, text=pescblue] at (2.8,3.8) {Tamanho de Bloco (\texttt{BLOCKSIZE}) ($N=512$)};
     \foreach \y/\lbl in {0.0/18, 0.88/20, 1.75/22, 2.63/24, 3.5/26} {
       \draw[gray!30, dashed] (0,\y) -- (5.5,\y);
       \draw[pescblue] (-0.08,\y) -- (0,\y) node[left=2pt, font=\tiny] {\lbl};
